@@ -1,0 +1,12 @@
+[submodule "deepvision-capture"]
+  path = deepvision-capture
+  url = https://github.com/geralmedrobots/deepvision.git
+[submodule "deepvision-annotation"]
+  path = deepvision-annotation
+  url = https://github.com/geralmedrobots/BioVision-ComentarioEspecialista.git
+[submodule "deepvision-oxygenation"]
+  path = deepvision-oxygenation
+  url = https://github.com/geralmedrobots/290626_xgb.git
+[submodule "deepvision-optics-research"]
+  path = deepvision-optics-research
+  url = https://github.com/geralmedrobots/MCX_XGBOOST.git
