@@ -1,0 +1,13 @@
+services:
+  lab:
+    build:
+      context: .
+      target: cpu
+    ports:
+      - "127.0.0.1:18741:8000"
+    volumes:
+      - records:/lab/experiments
+      - artifacts:/lab/models
+volumes:
+  records:
+  artifacts:

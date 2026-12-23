@@ -1,0 +1,97 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: biovision-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: biovision
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: biovision
+  template:
+    metadata:
+      labels:
+        app: biovision
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 1000
+        runAsUser: 1000
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: biovision-data
+      initContainers:
+        - name: seed
+          image: biovision:cpu-v1
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh","-ec","for d in models experiments; do mkdir -p /data/$d; cp -n /lab/$d/* /data/$d/; done"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: lab
+          image: biovision:cpu-v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          readinessProbe:
+            httpGet:
+              path: /api/ready
+              port: 8000
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 10
+            timeoutSeconds: 4
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8000
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            initialDelaySeconds: 45
+          volumeMounts:
+            - name: data
+              mountPath: /lab/models
+              subPath: models
+            - name: data
+              mountPath: /lab/experiments
+              subPath: experiments
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: biovision
+spec:
+  selector:
+    app: biovision
+  ports:
+    - port: 8000
+      targetPort: 8000

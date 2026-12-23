@@ -1,0 +1,8 @@
+--- server.py
++++ server.py
+@@ -14 +14 @@
+-app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1','testserver'])
++app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1','*.run.app'])
+@@ -24 +24 @@
+-    if request.method=="POST" and origin and origin!=str(request.base_url).rstrip("/"):
++    if request.method=="POST" and origin and origin not in ("http://localhost:8080","http://127.0.0.1:8080","https://"+request.headers.get("host","")):
