@@ -291,7 +291,13 @@ def register(name,made,kind,source,authorization,non_patient):
         if not 3<=len(text)<=500:
             raise ValueError(f'Describe the {title} in 3 to 500 characters')
     a,columns,detail=made
-    return add(name,a,columns,dict(detail,source=source,kind=kind,authorization=authorization,non_patient=True))
+    declared=dict(source=source,kind=kind,authorization=authorization,non_patient=True)
+    found=add(name,a,columns,dict(detail,**declared))
+    # The same table under the same name is the version that already exists, with its first declaration
+    changed=[k for k,v in declared.items() if found['detail'].get(k)!=v]
+    if changed:
+        raise ValueError(f"These data are already stored as {name} v{found['version']} with another {' and '.join(changed)}. Stored declarations do not change. Import them under a new name to declare them again")
+    return found
 
 def analytic(seed=2026,n=8192):
     """The analytic simulator of this lab with its optical parameters, for studies only.

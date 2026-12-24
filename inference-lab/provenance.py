@@ -90,6 +90,17 @@ def stored(record):
     for name,sha in p['code']['files'].items():
         yield 'code/'+name,sha
 
+def missing(record):
+    """What a passed study should contain but does not."""
+    p,s=record['provenance'],record.get('study',{})
+    results=s.get('results',{})
+    parts={
+        'datasets':(s.get('train',[])+s.get('external',[]),[d['name'] for d in p['datasets']]),
+        'splits':(s.get('train',[]),[x['source'] for x in p.get('splits',[])]),
+        'models':(s.get('train',[]),[a['source'] for a in p.get('artifacts',[])]),
+        'evaluations':(s.get('train',[]),[e['source'] for e in results.get('evaluations',[])])}
+    return [f'The study does not identify its {part}'+(f" for {', '.join(sorted(set(needed)-set(found)))}" if needed else '') for part,(needed,found) in parts.items() if not needed or set(needed)-set(found)]
+
 def trace(record):
     """Check that a record identifies its inputs, and that they are all still intact."""
     if 'provenance' not in record:
@@ -106,7 +117,9 @@ def trace(record):
                 registry.get(sha)
             except registry.IntegrityError as exc:
                 problems.append(f'{name}: {exc}')
-        if record['status']=='passed' and not ((p['models'] or p.get('artifacts')) and p['datasets'] and (p['evaluations'] or 'study' in record)):
+        if record['status']=='passed' and record.get('kind')=='study':
+            problems+=missing(record)
+        elif record['status']=='passed' and not (p['models'] and p['datasets'] and p['evaluations']):
             problems.append('The record does not identify its models, data and evaluations')
     return dict(id=record['id'],status=record['status'],complete=not problems,problems=problems,provenance=p)
 

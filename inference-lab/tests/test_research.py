@@ -410,6 +410,37 @@ class Studies(Isolated):
         self.assertEqual(registry.verify(),[])
         registry.path(registry.dataset('one')['detail']['manifest']).unlink()
         self.assertEqual(len(registry.verify()),1)
+    def test_another_declaration_is_not_ignored(self):
+        first=self.load('one',self.csv(1,40))
+        # Equal declarations give the existing version
+        self.assertEqual(self.load('one',self.csv(1,40)),first)
+        for change in (dict(authorization='Written permission'),dict(source='Elsewhere'),dict(kind='phantom')):
+            with self.subTest(change=change):
+                self.assertIn(f'another {next(iter(change))}',self.load('one',self.csv(1,40),422,**change)['detail'])
+        self.assertEqual(registry.dataset('one')['detail'],first['detail'])
+        self.assertEqual(self.load('two',self.csv(1,40),authorization='Written permission')['detail']['authorization'],'Written permission')
+    def test_incomplete_study_is_not_complete(self):
+        self.load('one',self.csv(1,400))
+        self.load('two',self.csv(2,400))
+        self.load('apart',self.csv(3,40))
+        j=self.study(['one','two'],['apart'])
+        self.assertEqual(s.provenance.trace(j)['problems'],[])
+        def without(part,change):
+            r=json.loads(json.dumps(j))
+            change(r)
+            s.provenance.seal(r)
+            with self.subTest(part=part):
+                problems=s.provenance.trace(r)['problems']
+                self.assertEqual(len(problems),1,problems)
+                self.assertIn(part,problems[0])
+                with self.assertRaises(registry.Conflict):
+                    s.provenance.bundle(r)
+        without('evaluations',lambda r:r['study'].pop('results'))
+        without('evaluations',lambda r:r['study']['results'].update(evaluations=[]))
+        without('splits',lambda r:r['provenance'].pop('splits'))
+        without('splits for two',lambda r:r['provenance']['splits'].pop())
+        without('models',lambda r:r['provenance'].update(artifacts=r['provenance']['artifacts'][:4]))
+        without('datasets for apart',lambda r:r['provenance'].update(datasets=[x for x in r['provenance']['datasets'] if x['name']!='apart']))
     def test_leakage_stops_a_study(self):
         self.load('one',self.csv(1,400))
         self.load('copy',b''.join(self.csv(1,400).splitlines(True)[:6]))
