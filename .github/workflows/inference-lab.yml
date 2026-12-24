@@ -37,6 +37,8 @@ jobs:
         run: python3 tests/live_registry.py http://127.0.0.1:18741 "$RUNNER_TEMP/export.zip" | tee "$RUNNER_TEMP/registry.md"
       - name: Import spectra, run a study and export it
         run: python3 tests/live_research.py http://127.0.0.1:18741 "$RUNNER_TEMP/study.zip" | tee "$RUNNER_TEMP/study.md"
+      - name: Measure every engine in isolated processes
+        run: docker compose exec -T lab python manage.py accelerate | tee "$RUNNER_TEMP/acceleration.md"
       - name: Restart and check the history
         run: |
           docker compose down
@@ -71,6 +73,10 @@ jobs:
             echo '```'
             echo '## Synthetic benchmark'
             cat "$RUNNER_TEMP/benchmark.md" || echo 'Not run'
+            echo '## Isolated measurement of every engine, synthetic spectra'
+            echo '```'
+            cat "$RUNNER_TEMP/acceleration.md" || echo 'Not run'
+            echo '```'
             echo '## Registry'
             echo '```'
             cat "$RUNNER_TEMP/registry.md" "$RUNNER_TEMP/training.md" || echo 'Not run'
@@ -91,6 +97,7 @@ jobs:
             ${{ runner.temp }}/tests.log
             ${{ runner.temp }}/benchmark.json
             ${{ runner.temp }}/benchmark.md
+            ${{ runner.temp }}/acceleration.md
             ${{ runner.temp }}/registry.md
             ${{ runner.temp }}/training.md
             ${{ runner.temp }}/training.zip
@@ -126,3 +133,48 @@ jobs:
       - name: Summary
         if: always()
         run: cat "$RUNNER_TEMP/upstream.md" >> "$GITHUB_STEP_SUMMARY" || true
+  apple:
+    # Real execution of the Apple engines, on the free Apple Silicon runner. It is a virtual machine, so its speed says little about a physical Mac
+    runs-on: macos-15
+    env:
+      BIOVISION_COMMIT: ${{ github.sha }}
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      PYTHONDONTWRITEBYTECODE: 1
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install pinned packages
+        run: python -m pip install --quiet -r requirements.txt
+      - name: Measure every engine
+        run: |
+          # XGBoost needs libomp, which PyTorch ships
+          export DYLD_FALLBACK_LIBRARY_PATH="$(python -c 'import importlib.util as u;print(u.find_spec("torch").submodule_search_locations[0])')/lib"
+          python manage.py accelerate | tee "$RUNNER_TEMP/apple.md"
+          python manage.py export "$(sed -n 's/^Measurement //p' "$RUNNER_TEMP/apple.md")" "$RUNNER_TEMP/apple.zip"
+      - name: Automated tests
+        if: always()
+        run: |
+          export DYLD_FALLBACK_LIBRARY_PATH="$(python -c 'import importlib.util as u;print(u.find_spec("torch").submodule_search_locations[0])')/lib"
+          python -m unittest discover -s tests -v 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '## Apple Silicon runner (virtual machine)'
+            echo '```'
+            cat "$RUNNER_TEMP/apple.md" || echo 'Not run'
+            grep -E '^(Ran|OK|FAILED|ERROR:|FAIL:)|skipped' "$RUNNER_TEMP/tests.log" || echo 'No test output'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: apple-results
+          path: |
+            ${{ runner.temp }}/apple.md
+            ${{ runner.temp }}/apple.zip
+            ${{ runner.temp }}/tests.log
