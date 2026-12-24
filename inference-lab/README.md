@@ -71,7 +71,7 @@ The **Research** page trains the same models on different simulations and evalua
 
 - **Datasets** are versioned by content. Importing requires a source, an authorization and a declaration that no patient data are included. The application stores these statements but cannot verify them.
 - **Splits** keep all rows of one physical sample together. A study stops if an external set shares a sample or a spectrum with a training source.
-- **Research models** are stored with their study. They never enter the model registry and cannot be promoted.
+- **Research models** are recorded in the registry as candidates of their study. No release can contain them, so they cannot be promoted.
 - **Image analysis** also marks spectra that are unlike the training data of the active model. An unmarked spectrum can still be predicted wrongly.
 
 Import MCX and PMCX folders from the command line. `pmcx-run` reads a folder with `manifest.csv` and one vector per sample. `mcx-grid` reads 6 × height × width detector grids with the parameters in the file name. `band-images` reads three grayscale TIFF files by prefix.
