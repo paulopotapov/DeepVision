@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>BioVision · Inference workspace</title>
+  <link rel="stylesheet" href="./workspace.css">
+  <script src="./workspace.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><strong>BioVision</strong><span>Inference Lab</span></div>
+    <div class="breadcrumb">Research workspace <span>/</span> <b id="source-name">Vascular phantom 014</b></div>
+    <div class="connection"><i id="connection-dot"></i><span id="connection">Connecting to lab</span></div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" aria-label="Workspace controls">
+      <div class="side-section">
+        <h2>WORKSPACE</h2>
+        <a class="nav active" href="./" aria-current="page"><span class="nav-icon">◫</span> Image inference</a>
+        <a class="nav" href="/"><span class="nav-icon">↗</span> Full laboratory</a>
+      </div>
+      <div class="side-section">
+        <h2>INPUT</h2>
+        <label for="source">Specimen</label>
+        <select id="source"><option value="phantom">Vascular phantom 014</option><option value="sample">Built-in synthetic field</option><option value="file">Local spectral image / CSV</option></select>
+        <div id="upload-controls" hidden>
+          <label for="upload">Three-band PNG / TIFF or CSV</label>
+          <input id="upload" type="file" accept=".png,.tif,.tiff,.csv">
+          <label class="check"><input type="checkbox" id="non-patient">Contains no patient data</label>
+        </div>
+        <div class="source-detail" id="source-detail">Analytic simulation<br><span>660 / 730 / 850 nm</span></div>
+      </div>
+      <div class="side-section">
+        <h2>INFERENCE</h2>
+        <label for="engine">Active model</label>
+        <select id="engine" disabled><option>Loading models…</option></select>
+        <button id="run" class="primary" disabled>Run inference</button>
+        <p id="run-info" class="muted" role="status" aria-live="polite">Waiting for the local server.</p>
+      </div>
+      <div class="side-section regions">
+        <h2>REGIONS</h2>
+        <button class="roi-choice selected" data-roi="0" aria-pressed="true"><i></i> ROI 01 <span>Active</span></button>
+        <button class="roi-choice" data-roi="1" aria-pressed="false"><i></i> ROI 02 <span></span></button>
+        <p class="muted">Drag a rectangle in either image. Arrow keys move the selected region.</p>
+        <button id="reset-rois" class="secondary" disabled>Reset regions</button>
+      </div>
+      <div class="sidebar-end">LOCAL RESEARCH TOOL<br>Not for clinical use</div>
+    </aside>
+    <main>
+      <div class="work-head">
+        <div><h1>Image inference</h1><p id="work-description">Simulated reflectance · three-band oxygenation regression</p></div>
+        <div class="work-actions">
+          <button id="export" class="secondary" disabled>Export result</button>
+        </div>
+      </div>
+      <p class="error" id="error" role="alert" hidden></p>
+      <div class="work-grid">
+        <div class="visuals">
+          <div class="images">
+            <section class="pane image-pane">
+              <header class="pane-head"><h2>Reflectance</h2><span class="pane-meta">FALSE COLOR</span></header>
+              <div class="image-surface"><canvas id="reflectance" tabindex="0" aria-label="Reflectance image. Drag to select a region. Arrow keys move the active region."></canvas><div class="empty" id="reflectance-empty">Waiting for spectra</div></div>
+              <div class="image-footer"><span>R850 · G730 · B660</span><span id="dimensions">—</span></div>
+            </section>
+            <section class="pane image-pane">
+              <header class="pane-head"><h2>Estimated StO<sub>2</sub></h2><span class="pane-meta">PREDICTION</span></header>
+              <div class="map-body">
+                <div class="image-surface"><canvas id="oxygen" tabindex="0" aria-label="Estimated saturation map. Drag to select a region. Arrow keys move the active region."></canvas><div class="empty" id="oxygen-empty">Run inference to view map</div></div>
+                <div class="colorbar" aria-label="Estimated saturation color scale from 0 to 100 percent"><div class="ramp"></div><div class="ticks"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div></div>
+              </div>
+              <div class="image-footer"><label class="check"><input id="show-ood" type="checkbox" disabled> Mark OOD</label><span id="map-stats">—</span></div>
+            </section>
+          </div>
+          <section class="pane spectrum-pane">
+            <header class="pane-head"><h2>Reflectance by wavelength</h2><span class="pane-meta">ROI MEAN · APPROX.</span></header>
+            <div class="spectrum-body"><canvas id="spectrum" role="img" aria-label="Mean reflectance at 660, 730 and 850 nm for both regions"></canvas></div>
+            <div class="chart-footer"><span>Reconstructed from the response's 8-bit preview and scale.</span><div class="legend"><span><i class="teal"></i> ROI 01</span><span><i class="amber"></i> ROI 02</span></div></div>
+          </section>
+          <section class="range-note" id="range-note" aria-live="polite">Outside-distribution information will appear after inference. Predictions are not clinical measurements.</section>
+        </div>
+        <aside class="inspector" aria-label="Analysis results">
+          <section class="pane region-pane">
+            <header class="pane-head"><h2>Region analysis</h2></header>
+            <div class="inspector-body">
+              <div class="roi-tag" id="roi-tag">ROI 01</div>
+              <div class="metric-main"><span>Mean estimated StO<sub>2</sub></span><strong id="roi-mean">—</strong><small id="roi-std">—</small></div>
+              <dl class="facts">
+                <div><dt>Pixels</dt><dd id="roi-count">—</dd></div>
+                <div><dt>Outside range</dt><dd id="roi-outside">—</dd></div>
+                <div><dt>Engine</dt><dd id="result-engine">—</dd></div>
+                <div><dt>Model version</dt><dd id="result-version">—</dd></div>
+                <div><dt>Inference time</dt><dd id="result-time">—</dd></div>
+              </dl>
+            </div>
+          </section>
+          <section class="pane benchmark-pane">
+            <header class="pane-head"><h2>Model comparison</h2></header>
+            <div class="inspector-body">
+              <p class="benchmark-label" id="benchmark-label">Recorded synthetic benchmark</p>
+              <table><thead><tr><th>Engine</th><th>MAE</th></tr></thead><tbody id="benchmark-results"><tr><td colspan="2">No recorded result</td></tr></tbody></table>
+              <button id="benchmark" class="secondary wide" disabled>Run CPU benchmark</button>
+              <a id="benchmark-report" hidden>Open recorded report ↗</a>
+              <p class="muted">Benchmark MAE is independent of the current image.</p>
+            </div>
+          </section>
+          <div class="inspector-note">MODEL OUTPUTS<br><span>Simulated / declared non-patient inputs only. No clinical validation.</span></div>
+        </aside>
+      </div>
+    </main>
+  </div>
+  <footer class="statusbar"><span id="status-source">SIMULATED PHANTOM</span><span>RESEARCH USE ONLY</span><span id="status-model">MODEL NOT LOADED</span><span class="right" id="status-runtime">LOCAL API</span></footer>
+</body>
+</html>
