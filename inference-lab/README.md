@@ -2,7 +2,7 @@
 
 A local research application for comparing pixel-wise three-band oxygenation regressors. All training and reported accuracy use synthetic spectra. No clinical validation. Do not use for diagnosis, treatment decisions, or processing patient data.
 
-[Engineering report and acceptance checklist](docs/REPORT.md) · [Architecture and audit](docs/ARCHITECTURE.md) · [Development and cleanup](docs/LOG.md)
+[Engineering report and acceptance checklist](docs/REPORT.md) · [Architecture and audit](docs/ARCHITECTURE.md) · [Development and cleanup](docs/LOG.md) · [Model registry design](docs/BIL-003.md)
 
 ![Image analysis](docs/analysis.png)
 
@@ -12,14 +12,14 @@ A local research application for comparing pixel-wise three-band oxygenation reg
 | --- | --- | --- |
 | Local Kubernetes (kind) | CPU deployment verified | Browser workflow, five inference engines, report export and persistence after pod replacement |
 | Google Cloud Run | Prepared locally, deployment deferred | Docker build, readiness, synthetic PyTorch inference and cross-origin rejection on the development Mac |
-| GitHub Actions | CPU workflow configured | Each run builds the CPU image, runs the automated tests, then smoke tests the live API with a five-engine synthetic benchmark. See the [runs](https://github.com/paulopotapov/DeepVision/actions/workflows/inference-lab.yml) for current status |
+| GitHub Actions | CPU workflow configured | Each run builds the CPU image, runs the automated tests, smoke tests the live API with a five-engine synthetic benchmark, then promotes, rolls back, restarts and reproduces an export. See the [runs](https://github.com/paulopotapov/DeepVision/actions/workflows/inference-lab.yml) for current status |
 | NVIDIA GPU | Unverified | Requires a compatible host and drivers |
 
 ## Validation status
 
 | Category | Scope |
 | --- | --- |
-| Validated on CPU, synthetic data only | Five engines (PyTorch, XGBoost, ONNX, ONNX fused, ONNX INT8), conversion and its quality gates, uploads, benchmark records, prediction checks and clipping |
+| Validated on CPU, synthetic data only | Five engines (PyTorch, XGBoost, ONNX, ONNX fused, ONNX INT8), conversion and its quality gates, uploads, benchmark records, prediction checks and clipping. Model registry, promotion, rollback, traceability and export reproduction |
 | Simulated failures | GPU out-of-memory and missing CUDA (`test_gpu_failure`), interrupted jobs, corrupted checkpoint, and stub engines that return invalid shapes, non-finite or out-of-range values. These verify error handling. They are not evidence of GPU execution |
 | Skipped without hardware | `test_cuda` reports each GPU engine (CUDA FP32, CUDA FP16, ONNX CUDA, TensorRT EP) separately. A skip is not a pass |
 | Unverified | All GPU execution, accuracy and performance, the GPU container image, Cloud Run deployment, multi-user operation, accuracy on measured spectra, any clinical use |
@@ -36,6 +36,31 @@ Benchmarking and inference share one `postprocess` step in `engines.py`.
 Each engine output is checked against its own input batch before batches are joined. An output with the wrong shape or a non-finite value is rejected before clipping, so neither joining nor clipping can disguise it. `out_of_range` counts the values that clipping changed. The equivalence gate uses raw outputs. The `raw_ms` field holds timings, not predictions.
 
 Records created before this change have no `raw_*` prediction fields, and their `mae` and `rmse` describe raw outputs. Their `post_ms` timed clipping alone, whereas it now also includes the validation, so post-processing and throughput figures are not directly comparable. The shipped models produce no out-of-range values on the fixed test set, so the MAE values below are unchanged.
+
+## Model registry and provenance
+
+![Model registry](docs/registry.png)
+
+Every model version is stored under its SHA-256 in `models/registry`, next to an append-only SQLite history. On first start, the files in `models/` are imported as version 1 and become release 1. They are never modified afterwards.
+
+- **Convert or train** creates a candidate and validates it. The active models do not change.
+- **Promote** activates validated versions as a new release. ONNX, fused and INT8 must have been validated against the PyTorch version of that release, so a new PyTorch model is promoted together with its conversions.
+- **Roll back** creates a new release with the models of an earlier one. Nothing is deleted.
+- **Trace** (Reports page) shows the models, data, processing, code and environment of an experiment, and checks that the stored files are intact. Records made before the registry existed are shown as not fully traceable.
+- **Reproducible export** downloads a zip with the record, exact models, exact spectra and source code. In an environment with the pinned requirements, `python code/reproduce.py` checks every file and recomputes the quality metrics. It does not repeat timing, training or conversion.
+
+Every load verifies the SHA-256 and fails if the file was damaged. Inference responses also identify the model, processing and environment, and the uploaded input by hash. Uploaded spectra are not stored. The same operations are available on the command line.
+
+```sh
+./launch-local.sh manage.py list
+./launch-local.sh manage.py convert --torch 2
+./launch-local.sh manage.py promote torch=2 onnx=2 fused=2 int8=2
+./launch-local.sh manage.py rollback 1
+./launch-local.sh manage.py verify
+./launch-local.sh manage.py export EXPERIMENT_ID export.zip
+```
+
+Limits: hashes reveal corruption and accidental edits, not deliberate tampering by someone who can write to the folder. There is no automatic backup, so copy `models/registry` and `experiments` together with the server stopped. The system libraries of the host are not recorded. `load_ms` and image analysis times now include the hash check, so they are not directly comparable with older records.
 
 ## Kubernetes
 
@@ -76,7 +101,7 @@ To adapt authorized upstream simulation vectors, run the following command and u
 ./launch-local.sh import_spectra.py /path/to/simulation/*.npy > bands.csv
 ```
 
-**Benchmarks** compares engines on a fixed test set independent of uploads. **Optimization lab** regenerates one artifact at a time. Export full experiment records from **Reports**. The FastAPI schema is at /docs. Use a single local process. There is no multi-user authentication.
+**Benchmarks** compares engines on a fixed test set independent of uploads. **Optimization lab** creates and validates one candidate at a time. Promote it in **Model registry**. Export full experiment records from **Reports**. The FastAPI schema is at /docs. Use a single local process. There is no multi-user authentication.
 
 ## Isolated deployment
 
@@ -92,7 +117,7 @@ The GPU target replaces CPU PyTorch and ORT. Native TensorRT libraries are exter
 
 ## Reproduce
 
-Run from the module root. The first command uses temporary model copies. Training and conversion below replace local artifacts, so use a separate copy with the web server stopped. Inside Docker replace ./launch-local.sh with python.
+Run from the module root. The first command uses temporary model copies. Training and conversion below add candidates to the local registry and leave the active models unchanged. Stop the web server first, because only one job can run at a time. Inside Docker replace ./launch-local.sh with python.
 
 ```sh
 ./launch-local.sh -m unittest discover -s tests -v
@@ -103,7 +128,7 @@ Run from the module root. The first command uses temporary model copies. Trainin
 ./launch-local.sh image_bench.py
 ```
 
-With a live server, Chrome and Playwright available to Node, run `node tests/browser.cjs`. This regenerates screenshots, converts the fused graph and creates a benchmark. The repository-level workflow `.github/workflows/inference-lab.yml` runs the CPU container checks on pushes to main and on pull requests that touch this module. It does not run the browser workflow or any GPU engine.
+With a live server, Chrome and Playwright available to Node, run `node tests/browser.cjs`. This regenerates screenshots, converts the fused graph, promotes it, rolls it back, creates a benchmark and downloads its export. The repository-level workflow `.github/workflows/inference-lab.yml` runs the CPU container checks on pushes to main and on pull requests that touch this module. It does not run the browser workflow or any GPU engine.
 
 ## Results
 
@@ -124,6 +149,6 @@ ONNX FP32 was consistently faster than eager PyTorch in the 1,024-spectrum runs.
 
 ## Engineering summary
 
-FastAPI serves React and TypeScript, exposes in-memory inference, and serializes model changes and benchmarks. NumPy applies L1 normalization, negative log, L2 normalization and fixed rescaling. A 3–32–32–1 ReLU MLP learns a sigmoid fraction by minimizing squared error. The tree comparison uses native XGBoost. ONNX exports support dynamic batches, extended graph optimization and calibrated static INT8. Each run stores timings, hardware, quality and artifact hashes. See the architecture note for assumptions and thresholds.
+FastAPI serves React and TypeScript, exposes in-memory inference, and serializes model changes and benchmarks. NumPy applies L1 normalization, negative log, L2 normalization and fixed rescaling. A 3–32–32–1 ReLU MLP learns a sigmoid fraction by minimizing squared error. The tree comparison uses native XGBoost. ONNX exports support dynamic batches, extended graph optimization and calibrated static INT8. Each run stores timings, quality and the exact identity of its models, data, processing, code and environment. See the architecture note for assumptions and thresholds.
 
 Credit belongs to the original [DeepVision](https://github.com/paulopotapov/DeepVision) and [geralmedrobots](https://github.com/geralmedrobots) contributors for the upstream imaging ecosystem and three-band convention. This independent module contains freshly trained weights. React and ReactDOM retain their [MIT notice](frontend/REACT-LICENSE.txt).

@@ -1,12 +1,14 @@
 # Google Cloud Run preparation
 
-Status — tested locally on ARM64. Deployment and remote validation are pending. No cloud resources are needed for the following checks.
+Status — tested locally on ARM64 before the model registry was added. The current file list and patch were checked by starting the server outside a container. Deployment and remote validation are pending. No cloud resources are needed for the following checks.
 
 From the inference-lab directory, prepare a minimal context without experiment history, user uploads, credentials or Kubernetes configuration. Use the CPU Dockerfile here because the main Dockerfile ends with a GPU stage.
 
 ```sh
 context=$(mktemp -d)
-cp -R frontend models requirements.txt engines.py optimize_pre.py spectral.py server.py "$context/"
+cp -R frontend models requirements.txt engines.py optimize_pre.py provenance.py registry.py reproduce.py spectral.py server.py "$context/"
+# Local model history stays local. The service starts its own from the shipped models
+rm -rf "$context/models/registry"
 cp cloud-run/Dockerfile "$context/"
 patch "$context/server.py" < cloud-run/server.patch
 docker build -t biovision:gcp "$context"

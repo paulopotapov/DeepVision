@@ -1,21 +1,23 @@
 from optimize_pre import fast
-import io,logging,threading,uuid,datetime
-from typing import Literal
+import contextlib,fcntl,functools,io,logging,sqlite3,threading,uuid,datetime
+from typing import Annotated,Literal
 from fastapi import FastAPI,HTTPException,Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse,Response
+from pydantic import BaseModel,ConfigDict,Field
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from PIL import Image
 from engines import *
-from spectral import scene
+from spectral import scene,train
+import provenance
 
 app=FastAPI(title='BioVision Inference Lab')
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1','testserver'])
 lock=threading.Lock()
 root=Path('experiments')
 root.mkdir(exist_ok=True)
-active=None
+active_job=None
 from fastapi.responses import JSONResponse
 
 @app.middleware("http")
@@ -25,17 +27,31 @@ async def local_only(request,call_next):
         return JSONResponse({"detail":"Cross-origin request rejected"},status_code=403)
     return await call_next(request)
 
+def failure(status,message=None):
+    async def respond(request,exc):
+        return JSONResponse({'detail':message or str(exc.args[0])},status_code=status)
+    return respond
+
+app.add_exception_handler(registry.NotFound,failure(404))
+app.add_exception_handler(registry.Conflict,failure(409))
+app.add_exception_handler(registry.IntegrityError,failure(503))
+app.add_exception_handler(sqlite3.Error,failure(503,'Model registry unavailable'))
+
 def save(record):
+    provenance.seal(record)
     path=root/(record['id']+'.json')
     tmp=path.with_suffix('.tmp')
     tmp.write_text(json.dumps(record,allow_nan=False))
     tmp.replace(path)
 
-for path in root.glob('*.json'):
-    rec=json.loads(path.read_text())
-    if rec['status']=='running':
-        rec.update(status='interrupted')
-        save(rec)
+def recover():
+    """Mark jobs that a stopped process left running. Skip this while another process is working."""
+    with exclusive('recovery'):
+        for path in root.glob('*.json'):
+            rec=json.loads(path.read_text())
+            if rec['status']=='running':
+                rec.update(status='interrupted')
+                save(rec)
 
 @app.get('/api/health')
 def health():
@@ -56,8 +72,16 @@ def status():
         r=json.loads(path.read_text())
         for row in r.get('results',[]):
             row.pop('raw_ms',None)
+        # The full block is in the report. Models and datasets are enough for the interface
+        if 'provenance' in r:
+            r['provenance']={k:v for k,v in r['provenance'].items() if k in ('release','models','outputs','datasets')}
         history.append(r)
-    return dict(hardware=hardware(),active=active,history=history,models={k:dict(file=f,available=available(k),bytes=artifact(k).stat().st_size if artifact(k).exists() else None) for k,f in files.items()})
+    release=registry.current()
+    engines={}
+    for k,f in files.items():
+        v=release['members'].get(models[k],{})
+        engines[k]=dict(file=f,available=available(k,release),bytes=v.get('bytes'),version=v.get('version'),sha256=v.get('sha256'))
+    return dict(hardware=hardware(),active=active_job,history=history,release=release['id'],models=engines)
 
 @app.get('/api/report/{key}')
 def report(key:uuid.UUID):
@@ -66,28 +90,178 @@ def report(key:uuid.UUID):
         raise HTTPException(404)
     return FileResponse(path,filename=path.name)
 
-def experiment(kind,keys,batch):
-    global active
+def record(key):
+    path=root/(uuid.UUID(str(key)).hex+'.json')
+    if not path.exists():
+        raise registry.NotFound('Unknown experiment')
+    return json.loads(path.read_text())
+
+@app.get('/api/trace/{key}')
+def trace(key:uuid.UUID):
+    return provenance.trace(record(key))
+
+@app.get('/api/export/{key}')
+def export(key:uuid.UUID):
+    return Response(provenance.bundle(record(key)),media_type='application/zip',headers={'Content-Disposition':f'attachment; filename="biovision-{key.hex}.zip"'})
+
+@app.get('/api/registry')
+def registry_overview():
+    return registry.overview()
+
+@app.get('/api/registry/verify')
+def verify():
+    problems=registry.verify()
+    return dict(intact=not problems,problems=problems)
+
+Number=Annotated[int,Field(ge=1,le=2**31)]
+Note=Annotated[str,Field(max_length=200)]
+
+class Promotion(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    members:Annotated[dict[Literal['torch','tree','onnx','fused','int8'],Number],Field(min_length=1)]
+    expected:Number|None=None
+    note:Note=''
+
+class Rollback(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    release:Number
+    expected:Number|None=None
+    note:Note=''
+
+@app.post('/api/registry/promote')
+def promote(body:Promotion):
+    with exclusive('promotion'):
+        registry.promote(body.members,provenance.processing['features']['sha256'],body.expected,body.note)
+        return registry.overview()
+
+@app.post('/api/registry/rollback')
+def rollback(body:Rollback):
+    with exclusive('rollback'):
+        registry.rollback(body.release,body.expected,body.note)
+        return registry.overview()
+
+@app.post('/api/registry/validate/{key}/{number}')
+def revalidate(key:Literal['torch','tree','onnx','fused','int8'],number:Number,reference:Number|None=None):
+    registry.version(key,number)
+    if reference:
+        registry.version('torch',reference)
+    return experiment('validation',[key],0,source=number,reference=reference)
+
+@contextlib.contextmanager
+def exclusive(kind):
+    """Run one job at a time, also across processes that share the experiments folder."""
+    global active_job
     if not lock.acquire(False):
         raise HTTPException(409,'Engine busy')
-    active=kind
     try:
-        r=dict(id=uuid.uuid4().hex,date=datetime.datetime.now(datetime.timezone.utc).isoformat(),kind=kind,status='running',hardware=hardware(),keys=keys,batch=batch,dataset='synthetic v1',results=[])
+        with open(root/'.lock','w') as f:
+            try:
+                fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise HTTPException(409,'Engine busy in another process')
+            active_job=kind
+            yield
+    finally:
+        active_job=None
+        lock.release()
+
+def add_refs(p,part,*items):
+    """Record the identity of models or datasets once each."""
+    for item in items:
+        if registry.ref(item) not in p[part]:
+            p[part].append(registry.ref(item))
+
+def measure(r,p,keys,batch,release):
+    add_refs(p,'models',*(active(k,release) for k in keys),active('torch',release))
+    add_refs(p,'datasets',dataset('test')[2])
+    save(r)
+    r['results']=[benchmark(k,batch,release=release) for k in keys]
+    for row in r['results']:
+        p['evaluations'].append(dict(engine=row['engine'],model=registry.ref(active(row['engine'],release)),reference=registry.ref(active('torch',release)),dataset=p['datasets'][0],batch=batch,metrics={k:row[k] for k in metric_names}))
+
+def check(r,p,versions,torch_version):
+    """Validate versions, keep every outcome in the registry, and fail if any gate failed."""
+    x,y,data=dataset('validation')
+    add_refs(p,'datasets',data)
+    failures=[]
+    for v in versions:
+        reference=v if v['model']=='torch' else torch_version
+        passed,metrics,error=assess(v,reference,x,y)
+        registry.add_validation(v,reference if v['model'] in registry.derived else None,p['processing']['sha256'],passed,r['id'],dict(metrics=metrics,gate=gates[v['model']],error=error,dataset=registry.ref(data),code=p['code']['sha256'],environment=p['environment']['sha256']))
+        if metrics:
+            r['validation']=metrics
+            p['evaluations'].append(dict(engine=v['model'],model=registry.ref(v),reference=registry.ref(reference),dataset=registry.ref(data),batch=len(x),metrics=metrics))
+        if not passed:
+            failures.append(f"{v['model']} v{v['version']} failed validation: {error}")
+    if failures:
+        raise ValueError('; '.join(failures))
+
+def register(r,p,model,data,origin,method,**detail):
+    v=registry.add_version(model,data,origin,r['id'],dict(**method,**detail,processing=p['processing']['sha256'],code=p['code']['sha256'],environment=p['environment']['sha256']))
+    add_refs(p,'outputs',v)
+    return v
+
+def make_conversion(r,p,key,source,reference,release):
+    kind='torch' if key=='onnx' else 'onnx'
+    parent=registry.version(kind,source) if source else active(kind,release)
+    torch_version=parent if kind=='torch' else registry.version('torch',reference) if reference else registry.torch_reference(parent) or active('torch',release)
+    add_refs(p,'models',parent,torch_version)
+    spectra,used=None,[]
+    if key=='int8':
+        spectra,_,data=dataset('calibration')
+        add_refs(p,'datasets',data)
+        used=[registry.ref(data)]
+    save(r)
+    made,method=convert(key,parent,spectra)
+    v=register(r,p,key,made,'converted',method,parents=[registry.ref(parent)],torch=registry.ref(torch_version),datasets=used)
+    check(r,p,[v],torch_version)
+
+def make_training(r,p):
+    x,y,data=dataset('training')
+    a,b,selection=dataset('validation')
+    add_refs(p,'datasets',data,selection)
+    save(r)
+    made=[register(r,p,model,contents,'trained',method,datasets=[registry.ref(data),registry.ref(selection)]) for model,(contents,method) in train(x,y,a,b).items()]
+    check(r,p,made,made[0])
+
+def make_validation(r,p,key,source,reference,release):
+    v=registry.version(key,source)
+    torch_version=v if key=='torch' else registry.version('torch',reference) if reference else registry.torch_reference(v) or active('torch',release)
+    add_refs(p,'models',v,torch_version)
+    save(r)
+    check(r,p,[v],torch_version)
+
+def experiment(kind,keys,batch,source=None,reference=None):
+    """Run one job and keep its record, whatever the outcome.
+
+    `source` is the version to convert or validate. `reference` is the PyTorch version to compare with.
+    """
+    with exclusive(kind):
+        p=dict(models=[],outputs=[],datasets=[],evaluations=[])
+        r=dict(id=uuid.uuid4().hex,date=datetime.datetime.now(datetime.timezone.utc).isoformat(),kind=kind,status='running',hardware=hardware(),keys=keys,batch=batch,dataset='synthetic v1',results=[],provenance=p)
         save(r)
         try:
-            if kind=='conversion':
-                r['validation']=convert(keys[0])
+            p.update(provenance.capture(r['hardware']))
+            for data in provenance.sources.values():
+                registry.put(data)
+            release=registry.current()
+            p['release']=release['id']
+            if kind=='benchmark':
+                measure(r,p,keys,batch,release)
+            elif kind=='conversion':
+                make_conversion(r,p,keys[0],source,reference,release)
+            elif kind=='validation':
+                make_validation(r,p,keys[0],source,reference,release)
+            elif kind=='training':
+                make_training(r,p)
             else:
-                r['results']=[benchmark(k,batch) for k in keys]
+                raise ValueError(f'Unknown experiment {kind}')
             r['status']='passed'
         except Exception as exc:
             logging.exception('Experiment failed')
             r.update(status='failed',error=str(exc)[:400])
         save(r)
         return r
-    finally:
-        active=None
-        lock.release()
 
 @app.post('/api/benchmark')
 def bench(keys:list[str],batch:int=256):
@@ -98,8 +272,11 @@ def bench(keys:list[str],batch:int=256):
     return experiment('benchmark',keys,batch)
 
 @app.post('/api/convert/{key}')
-def optimize(key:Literal['onnx','fused','int8']):
-    return experiment('conversion',[key],0)
+def optimize(key:Literal['onnx','fused','int8'],source:Number|None=None):
+    """Create a validated candidate from a PyTorch (onnx) or ONNX (fused, int8) version, by default the active one."""
+    if source:
+        registry.version('torch' if key=='onnx' else 'onnx',source)
+    return experiment('conversion',[key],0,source=source)
 
 def decode(data,fmt):
     if fmt=='sample':
@@ -114,25 +291,35 @@ def decode(data,fmt):
             raise ValueError('Use a single RGB frame up to 1024 per side and 262144 pixels')
         return np.asarray(im,dtype='f')/255
 
+@functools.lru_cache
+def host():
+    return hardware()
+
 def analyze(data,fmt,k):
-    if not lock.acquire(False):
-        raise HTTPException(409,'Engine busy')
+    with exclusive('inference'):
+        return infer_map(data,fmt,k)
+
+def infer_map(data,fmt,k):
     try:
         start=time.perf_counter()
         cube=decode(data,fmt)
         z=fast(cube.reshape(-1,3))
-        run=load(k)
+        release=registry.current()
+        v=active(k,release)
+        run=load(k,v)
         raw=predict(run,(z[i:i+4096] for i in range(0,len(z),4096)))
         out=postprocess(raw,len(z)).ravel()
         elapsed=(time.perf_counter()-start)*1000
-        return dict(width=cube.shape[1],height=cube.shape[0],preview_peak=float(cube.max()),input=np.rint(cube/cube.max()*255).astype('uint8').ravel().tolist(),map=out.tolist(),raw=raw.ravel().tolist(),out_of_range=out_of_range(raw),mean=float(out.mean()),ms=elapsed,engine=k,source=fmt)
+        source=dict(format=fmt,sha256=None if fmt=='sample' else registry.digest(data),decoded_sha256=registry.digest(cube.tobytes()),shape=list(cube.shape),dtype=str(cube.dtype))
+        identified=dict(**provenance.capture(host(),'fast'),release=release['id'],models=[registry.ref(v)],input=source)
+        return dict(width=cube.shape[1],height=cube.shape[0],preview_peak=float(cube.max()),input=np.rint(cube/cube.max()*255).astype('uint8').ravel().tolist(),map=out.tolist(),raw=raw.ravel().tolist(),out_of_range=out_of_range(raw),mean=float(out.mean()),ms=elapsed,engine=k,source=fmt,provenance=identified)
     except (ValueError,OSError,Image.DecompressionBombError) as e:
         raise HTTPException(422,str(e))
+    except (registry.IntegrityError,sqlite3.Error):
+        raise
     except Exception:
         logging.exception('Inference failed')
         raise HTTPException(500,'Inference failed')
-    finally:
-        lock.release()
 
 @app.post('/api/infer/{k}')
 async def infer(request:Request,k:str,fmt:Literal['sample','csv','image']='sample'):
@@ -145,4 +332,13 @@ async def infer(request:Request,k:str,fmt:Literal['sample','csv','image']='sampl
         data.extend(chunk)
     return await run_in_threadpool(analyze,bytes(data),fmt,k)
 
+try:
+    recover()
+except HTTPException:
+    logging.warning('Another process is working, so interrupted jobs were not checked')
+try:
+    registry.adopt()
+except (OSError,sqlite3.Error,RuntimeError):
+    # Keep the process up, so that readiness and the interface can report the problem
+    logging.exception('Model registry unavailable')
 app.mount('/',StaticFiles(directory=Path(__file__).parent/'frontend',html=True))

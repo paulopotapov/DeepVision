@@ -18,6 +18,8 @@ defaults:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      BIOVISION_COMMIT: ${{ github.sha }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -31,6 +33,19 @@ jobs:
           curl --retry 30 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:18741/api/ready
       - name: Live API smoke test and five-engine benchmark
         run: python3 tests/live_cpu.py http://127.0.0.1:18741 "$RUNNER_TEMP/benchmark.json" | tee "$RUNNER_TEMP/benchmark.md"
+      - name: Convert, promote, roll back and export
+        run: python3 tests/live_registry.py http://127.0.0.1:18741 "$RUNNER_TEMP/export.zip" | tee "$RUNNER_TEMP/registry.md"
+      - name: Restart and check the history
+        run: |
+          docker compose down
+          docker compose up -d
+          curl --retry 30 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:18741/api/ready
+          python3 tests/live_registry.py http://127.0.0.1:18741 --after | tee -a "$RUNNER_TEMP/registry.md"
+      - name: Reproduce the export in a separate container
+        run: |
+          mkdir "$RUNNER_TEMP/export"
+          python3 -m zipfile -e "$RUNNER_TEMP/export.zip" "$RUNNER_TEMP/export"
+          docker run --rm -v "$RUNNER_TEMP/export:/export:ro" -w /export "$(docker compose images -q lab)" python code/reproduce.py | tee -a "$RUNNER_TEMP/registry.md"
       - name: Summary
         if: always()
         run: |
@@ -42,6 +57,10 @@ jobs:
             echo '```'
             echo '## Synthetic benchmark'
             cat "$RUNNER_TEMP/benchmark.md" || echo 'Not run'
+            echo '## Registry'
+            echo '```'
+            cat "$RUNNER_TEMP/registry.md" || echo 'Not run'
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Server log
         if: failure()
@@ -54,3 +73,5 @@ jobs:
             ${{ runner.temp }}/tests.log
             ${{ runner.temp }}/benchmark.json
             ${{ runner.temp }}/benchmark.md
+            ${{ runner.temp }}/registry.md
+            ${{ runner.temp }}/export.zip

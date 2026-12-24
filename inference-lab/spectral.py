@@ -1,8 +1,12 @@
 """Synthetic reflectance, shared preprocessing and independent baselines."""
+import io
 import numpy as np
 import torch
 from torch import nn
 import xgboost as xgb
+
+# Seed and size of each synthetic set
+sets={'training':(42,32768),'calibration':(42,2048),'validation':(43,4096),'test':(44,4096)}
 
 def simulate(seed,n):
     r=np.random.default_rng(seed)
@@ -22,9 +26,9 @@ def features(x):
 def network():
     return nn.Sequential(nn.Linear(3,32),nn.ReLU(),nn.Linear(32,32),nn.ReLU(),nn.Linear(32,1),nn.Sigmoid())
 
-def reference():
+def reference(checkpoint):
     m=network()
-    m.load_state_dict(torch.load('models/base.pt',map_location='cpu',weights_only=True))
+    m.load_state_dict(torch.load(checkpoint,map_location='cpu',weights_only=True))
     return m.eval()
 
 def scene():
@@ -34,11 +38,13 @@ def scene():
     mu=s*[.12,.18,.42]+(1-s)*[1.2,.43,.28]
     return (.8*np.exp(-(.8+.25*np.sin(6*x)[...,None])*mu)).astype('f')
 
-if __name__=='__main__':
+def train(x,y,a,b):
+    """Fit both models on (x, y). Select the MLP epoch by MAE on (a, b).
+
+    Returns their serialized contents and a description of the method.
+    """
     torch.manual_seed(42)
     torch.set_num_threads(1)
-    x,y=simulate(42,32768)
-    a,b=simulate(43,4096)
     t,u=map(torch.from_numpy,(features(x),y))
     v=torch.from_numpy(features(a))
     m=network()
@@ -53,7 +59,20 @@ if __name__=='__main__':
         with torch.no_grad():
             score=(m(v)-torch.from_numpy(b)).abs().mean().item()
             if score<best:
-                best=score
-                torch.save(m.state_dict(),'models/base.pt')
-    print('validation MAE',best)
-    xgb.train(dict(max_depth=5,eta=.09,nthread=1,seed=42,objective="reg:squarederror"),xgb.DMatrix(t.numpy(),label=y.ravel()),120).save_model('models/tree.ubj')
+                best,chosen=score,epoch
+                checkpoint=io.BytesIO()
+                torch.save(m.state_dict(),checkpoint)
+    params=dict(max_depth=5,eta=.09,nthread=1,seed=42,objective='reg:squarederror')
+    tree=xgb.train(params,xgb.DMatrix(t.numpy(),label=y.ravel()),120)
+    return dict(
+        torch=(checkpoint.getvalue(),dict(method='Adam on squared error',seed=42,learning_rate=.004,batch=512,epochs=45,chosen_epoch=chosen)),
+        tree=(bytes(tree.save_raw('ubj')),dict(method='XGBoost',rounds=120,**params)))
+
+if __name__=='__main__':
+    # Registers two candidates. Neither becomes active until it is promoted.
+    from server import experiment
+    r=experiment('training',['torch','tree'],0)
+    if r['status']!='passed':
+        raise SystemExit(r['error'])
+    for v,item in zip(r['provenance']['outputs'],r['provenance']['evaluations']):
+        print(v['model'],'v'+str(v['version']),'validation MAE',item['metrics']['mae'])
