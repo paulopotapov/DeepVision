@@ -246,11 +246,11 @@ def make_study(r,p,train,external):
     p['artifacts']=[dict(name=f"{source}-{family}-{i}.{'ubj' if family=='tree' else 'pt'}",source=source,family=family,sha256=registry.put(data)) for (source,family),members in made.items() for i,data in enumerate(members)]
     r['study']['results']=research.analyse(made,train,external)
 
-def experiment(kind,keys,batch,source=None,reference=None,data=None):
+def experiment(kind,keys,batch,source=None,reference=None,chosen=None):
     """Run one job and keep its record, whatever the outcome.
 
     `source` is the version to convert or validate. `reference` is the PyTorch version to compare with.
-    `data` holds the training and external datasets of a study.
+    `chosen` holds the training and external datasets of a study.
     """
     with exclusive(kind):
         p=dict(models=[],outputs=[],datasets=[],evaluations=[])
@@ -271,7 +271,7 @@ def experiment(kind,keys,batch,source=None,reference=None,data=None):
             elif kind=='training':
                 make_training(r,p)
             elif kind=='study':
-                make_study(r,p,*data)
+                make_study(r,p,*chosen)
             else:
                 raise ValueError(f'Unknown experiment {kind}')
             r['status']='passed'
@@ -387,7 +387,7 @@ def choose(item):
 @app.post('/api/research/study')
 def study(body:Study):
     chosen=[[choose(d) for d in part] for part in (body.train,body.external)]
-    return experiment('study',[f"{d['name']} v{d['version']}" for d in chosen[0]],0,data=chosen)
+    return experiment('study',[f"{d['name']} v{d['version']}" for d in chosen[0]],0,chosen=chosen)
 
 @app.get('/api/research')
 def research_overview():
