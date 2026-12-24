@@ -85,7 +85,7 @@ class Lab(Isolated):
         self.assertEqual(e.artifact('onnx').read_bytes(),orig)
     def test_gpu_failure(self):
         with patch.object(torch.cuda,'is_available',return_value=False):
-            for k in e.gpu:
+            for k in sorted(e.gpu):
                 self.assertEqual(self.c.post('/api/infer/'+k).status_code,422)
         with patch.object(s,'benchmark',side_effect=torch.cuda.OutOfMemoryError('simulated')):
             j=self.c.post('/api/benchmark',json=['torch']).json()

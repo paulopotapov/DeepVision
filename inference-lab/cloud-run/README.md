@@ -6,7 +6,7 @@ From the inference-lab directory, prepare a minimal context without experiment h
 
 ```sh
 context=$(mktemp -d)
-cp -R frontend models requirements.txt datasets.py engines.py import_spectra.py optimize_pre.py provenance.py registry.py reproduce.py research.py spectral.py server.py "$context/"
+cp -R frontend models requirements.txt acceleration.py datasets.py engines.py import_spectra.py optimize_pre.py provenance.py registry.py reproduce.py research.py spectral.py server.py "$context/"
 # Local model history stays local. The service starts its own from the shipped models
 rm -rf "$context/models/registry"
 cp cloud-run/Dockerfile "$context/"

@@ -111,6 +111,7 @@ def missing(record):
 # What a passed record of each kind must identify. Training uses no earlier model, so its models are outputs
 required={
     'benchmark':('models','datasets','evaluations'),
+    'acceleration':('models','datasets','evaluations'),
     'validation':('models','datasets','evaluations'),
     'conversion':('models','outputs','datasets','evaluations'),
     'training':('outputs','datasets','evaluations')}

@@ -169,7 +169,7 @@ def isolated(job):
     """Run a job in a fresh process. Returns its result, or {'error': reason}."""
     started=time.time()
     try:
-        done=subprocess.run([sys.executable,str(here/'acceleration.py')],input=json.dumps({**job,'started':started}),capture_output=True,text=True,timeout=timeout)
+        done=subprocess.run([sys.executable,str(here/'acceleration.py')],input=json.dumps({**job,'protocol':protocol,'started':started}),capture_output=True,text=True,timeout=timeout)
     except subprocess.TimeoutExpired:
         return dict(error=f'No result within {timeout} seconds')
     try:
@@ -251,6 +251,7 @@ def certificate(k,version,reference,records,here_and_now):
 if __name__=='__main__':
     ready=time.time()
     job=json.load(sys.stdin)
+    protocol=job['protocol']
     try:
         answer=dict(rows=sweep(job)) if job.get('sweep') else dict(measure(job),import_ms=(ready-job['started'])*1000)
     except Exception as exc:
