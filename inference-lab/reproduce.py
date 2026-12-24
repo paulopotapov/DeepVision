@@ -54,7 +54,7 @@ def main():
     here,there=provenance.packages()['packages'],p['environment']['packages']
     changed=[f'{n} {there[n]} -> {here.get(n)}' for n in there if here.get(n)!=there[n]]
     print('Package differences:',', '.join(changed) or 'none')
-    contents={hashlib.sha256(f.read_bytes()).hexdigest():f.read_bytes() for d in ('artifacts','datasets') for f in (root/d).iterdir()}
+    contents={hashlib.sha256(f.read_bytes()).hexdigest():f.read_bytes() for d in ('artifacts','datasets') if (root/d).is_dir() for f in (root/d).iterdir()}
     if 'study' in record:
         return study(record,contents,root,tolerance,options.retrain)
     result=0

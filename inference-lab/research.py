@@ -293,7 +293,7 @@ def findings(out,p):
         level=p['interval']
         margin=1.96*np.sqrt(level*(1-level)*(1/e['n']+1/parts[s]['calibration']))
         add('Uncertainty',abs(e['coverage']-level)<=margin,f"Intervals of {who} cover {level:.0%} ± {margin:.1%} of its own test split. Observed {e['coverage']:.1%} at width {e['width']:.3f}")
-        add('Uncertainty',e['spread_rank'] is not None and e['spread_rank']>.2,f"Disagreement between the members of {who} indicates larger errors. Rank correlation {e['spread_rank'] or 0:.2f}, threshold 0.2")
+        add('Uncertainty',e['spread_rank'] is not None and e['spread_rank']>.2,f"Disagreement between the members of {who} indicates larger errors. Rank correlation {e['spread_rank'] or 0:.3f}, threshold 0.2")
         for t in rows:
             if (t['source'],t['family'])==(s,family) and t is not e:
                 where=t['target']+(' with matched band means' if t['matched'] else '')

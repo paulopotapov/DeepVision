@@ -35,6 +35,8 @@ jobs:
         run: python3 tests/live_cpu.py http://127.0.0.1:18741 "$RUNNER_TEMP/benchmark.json" | tee "$RUNNER_TEMP/benchmark.md"
       - name: Convert, promote, roll back and export
         run: python3 tests/live_registry.py http://127.0.0.1:18741 "$RUNNER_TEMP/export.zip" | tee "$RUNNER_TEMP/registry.md"
+      - name: Import spectra, run a study and export it
+        run: python3 tests/live_research.py http://127.0.0.1:18741 "$RUNNER_TEMP/study.zip" | tee "$RUNNER_TEMP/study.md"
       - name: Restart and check the history
         run: |
           docker compose down
@@ -46,6 +48,11 @@ jobs:
           mkdir "$RUNNER_TEMP/export"
           python3 -m zipfile -e "$RUNNER_TEMP/export.zip" "$RUNNER_TEMP/export"
           docker run --rm -v "$RUNNER_TEMP/export:/export:ro" -w /export "$(docker compose images -q lab)" python code/reproduce.py | tee -a "$RUNNER_TEMP/registry.md"
+      - name: Reproduce the study in a separate container, with training
+        run: |
+          mkdir "$RUNNER_TEMP/study"
+          python3 -m zipfile -e "$RUNNER_TEMP/study.zip" "$RUNNER_TEMP/study"
+          docker run --rm -v "$RUNNER_TEMP/study:/export:ro" -w /export "$(docker compose images -q lab)" python code/reproduce.py --retrain | tee -a "$RUNNER_TEMP/study.md"
       - name: Summary
         if: always()
         run: |
@@ -61,6 +68,10 @@ jobs:
             echo '```'
             cat "$RUNNER_TEMP/registry.md" || echo 'Not run'
             echo '```'
+            echo '## Study on generated spectra'
+            echo '```'
+            cat "$RUNNER_TEMP/study.md" || echo 'Not run'
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Server log
         if: failure()
@@ -75,3 +86,34 @@ jobs:
             ${{ runner.temp }}/benchmark.md
             ${{ runner.temp }}/registry.md
             ${{ runner.temp }}/export.zip
+            ${{ runner.temp }}/study.md
+            ${{ runner.temp }}/study.zip
+  upstream-study:
+    # Repeats docs/bil-004-study.json from the public Monte Carlo files. They have no license, so nothing derived from single samples is uploaded
+    runs-on: ubuntu-latest
+    env:
+      BIOVISION_COMMIT: ${{ github.sha }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build CPU image
+        run: docker compose build
+      - name: Read the upstream simulations
+        run: |
+          fetch() {
+            git clone --quiet --filter=blob:none --no-checkout "https://github.com/geralmedrobots/$1" "$RUNNER_TEMP/$1"
+            commit="$2"
+            repository="$RUNNER_TEMP/$1"
+            shift 2
+            git -C "$repository" sparse-checkout set --no-cone "$@"
+            git -C "$repository" checkout --quiet "$commit"
+          }
+          fetch 290626_xgb 145c956cacf438cb025468f9a8bf00f00e32d26d /outputs/simulations/not_vary_only/ /outputs/simulations/not_vary_only_250/ /outputs/simulations/not_vary_only_500/ /outputs/simulations/not_vary_only_1000/ /outputs/simulations/qe_and_shot/ /outputs/simulations/my_63band_run/
+          fetch MCX_XGBOOST 1a3da6cd1f257e5b0ed8d1957d589842840bd5e9 /xgboost_skin/qe_dataset/ /xgboost_skin/qe_samples/ /xgboost_skin/shot_noise/ /xgboost_skin/no_fat/ /xgboost_skin/qe_and_shot/
+          du -sh "$RUNNER_TEMP/290626_xgb" "$RUNNER_TEMP/MCX_XGBOOST"
+      - name: Run the study and compare it with the record
+        run: |
+          docker compose run --rm -T -v "$RUNNER_TEMP/290626_xgb:/one:ro" -v "$RUNNER_TEMP/MCX_XGBOOST:/two:ro" lab sh -c './upstream.sh /one /two > /tmp/study.log && grep -v supported /tmp/study.log >&2; python tests/compare_study.py docs/bil-004-study.json' | tee "$RUNNER_TEMP/upstream.md"
+      - name: Summary
+        if: always()
+        run: cat "$RUNNER_TEMP/upstream.md" >> "$GITHUB_STEP_SUMMARY" || true
