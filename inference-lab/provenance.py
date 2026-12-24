@@ -77,6 +77,9 @@ def stored(record):
     p=record['provenance']
     for v in [*p['models'],*p['outputs']]:
         yield f"artifacts/{v['model']}-v{v['version']}{Path(registry.seeds[v['model']]).suffix}",v['sha256']
+    # Models trained inside a study. They belong to no release
+    for a in p.get('artifacts',[]):
+        yield 'research/'+a['name'],a['sha256']
     for d in p['datasets']:
         yield f"datasets/{d['name']}-v{d['version']}.npy",d['sha256']
     for name,sha in p['code']['files'].items():
@@ -98,23 +101,28 @@ def trace(record):
                 registry.get(sha)
             except registry.IntegrityError as exc:
                 problems.append(f'{name}: {exc}')
-        if record['status']=='passed' and not (p['models'] and p['datasets'] and p['evaluations']):
+        if record['status']=='passed' and not ((p['models'] or p.get('artifacts')) and p['datasets'] and (p['evaluations'] or 'study' in record)):
             problems.append('The record does not identify its models, data and evaluations')
     return dict(id=record['id'],status=record['status'],complete=not problems,problems=problems,provenance=p)
 
 readme='''BioVision Inference Lab experiment export
-Research use only. Synthetic data. No clinical validation.
+Research use only. No clinical validation. Benchmarks use synthetic data. A study
+declares the source and authorization of each dataset in record.json. Check them
+before you share this file.
 
 record.json     Original record with models, data, processing and environment
 artifacts/      Exact model files
-datasets/       Exact spectra: three reflectance columns, then the label
+research/       Models trained by a study, if this is one
+datasets/       Exact spectra: three reflectance columns, then the label. Study
+                tables have more columns, named in record.json
 code/           Source files that ran the experiment, with pinned requirements
 MANIFEST.json   SHA-256 of every other file
 
 With Python 3.12 and code/requirements.txt installed, run:
   python code/reproduce.py
-It checks every file, then recomputes the recorded quality metrics.
-It does not repeat training, conversion or timing. Timing depends on the host.
+It checks every file, then recomputes the recorded quality metrics. For a study,
+add --retrain to train its models again as well.
+It does not repeat other training, conversion or timing. Timing depends on the host.
 '''
 
 def bundle(record):

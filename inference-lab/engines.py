@@ -13,6 +13,9 @@ models={**{k:k for k in registry.seeds},'cuda':'torch','half':'torch','ort_gpu':
 # A version may be promoted only within these limits, measured on the validation set
 gates={'torch':{'mae':.06},'tree':{'mae':.06},'onnx':{'max_delta':1e-5,'mae_change':.003},'fused':{'max_delta':1e-5,'mae_change':.003},'int8':{'max_delta':.06,'mae_change':.003}}
 
+# Files that this repository ships, trained as docs/ARCHITECTURE.md describes. The registry has no record of it
+shipped={'torch':'9ac69fa62d571736ed26dde7d4b860b83aad31088aa6922e4f11b70ef6fbe3f5','tree':'307efb80d9115a732d1b13ddd99e3f43dd997d71d931293b52ffdd33dd34ffb6'}
+
 def active(key,release=None):
     """The version that an engine runs in a release, by default the active one."""
     found=(release or registry.current())['members'].get(models[key])

@@ -182,6 +182,14 @@ def add_version(model,data,origin,experiment,detail):
     with transaction() as db:
         return insert(db,'versions','model',model,data,origin=origin,experiment=experiment,detail=dump(detail))
 
+def dataset(name,number=None):
+    """A dataset version, by default the latest."""
+    with transaction() as db:
+        found=db.execute('SELECT * FROM datasets WHERE name=? AND version=COALESCE(?,version) ORDER BY version DESC LIMIT 1',(name,number)).fetchone()
+        if not found:
+            raise NotFound(f'Unknown dataset {name}'+(f' v{number}' if number else ''))
+        return row(found)
+
 def add_dataset(name,data,detail):
     with transaction() as db:
         return insert(db,'datasets','name',name,data,detail=dump(detail))

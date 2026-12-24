@@ -1,7 +1,7 @@
 """Command line for the model registry. Run it with --help."""
 import argparse,json,sys
 from pathlib import Path
-import registry
+import datasets,registry
 import server
 
 def finish(record):
@@ -32,6 +32,21 @@ def show():
     for d in data['datasets']:
         print(f"dataset {d['name']} v{d['version']}  {d['sha256'][:12]}  {d['detail']['rows']} rows")
 
+adapters=('pmcx-run','mcx-grid','csv','image','band-images')
+
+def import_data(a):
+    datasets.check_name(a.name)
+    if a.format in ('pmcx-run','mcx-grid'):
+        made=(datasets.pmcx_run if a.format=='pmcx-run' else datasets.mcx_grid)(*a.paths)
+    elif len(a.paths)>1:
+        raise ValueError(f'{a.format} takes one path')
+    elif a.format=='band-images':
+        made=datasets.band_images(a.paths[0],a.name)
+    else:
+        made=(datasets.spectra_csv if a.format=='csv' else datasets.image)(Path(a.paths[0]).read_bytes(),a.name)
+    v=datasets.register(a.name,made,a.kind,a.source,a.authorization,a.non_patient)
+    print(f"{v['name']} v{v['version']}: {v['detail']['rows']} spectra from {v['detail']['samples']} samples, {'labeled' if v['detail']['labeled'] else 'no labels'}, SHA-256 {v['sha256']}")
+
 def pair(text):
     model,_,number=text.partition('=')
     if model not in registry.seeds or not number.isdigit():
@@ -39,7 +54,7 @@ def pair(text):
     return model,int(number)
 
 def main():
-    parser=argparse.ArgumentParser(description='Manage model versions. Conversion and validation need the web server to be stopped.')
+    parser=argparse.ArgumentParser(description='Manage model versions. Conversion, validation and studies need the web server to be idle.')
     commands=parser.add_subparsers(dest='command',required=True)
     commands.add_parser('list',help='show versions, releases and datasets')
     commands.add_parser('verify',help='re-hash every stored object')
@@ -60,6 +75,17 @@ def main():
     c=commands.add_parser('export',help='write a reproducible zip of an experiment')
     c.add_argument('id')
     c.add_argument('file')
+    c=commands.add_parser('import',help='store simulations, spectra or an image as a research dataset')
+    c.add_argument('name')
+    c.add_argument('format',choices=adapters,help='pmcx-run and mcx-grid read folders, band-images a file prefix')
+    c.add_argument('paths',nargs='+')
+    c.add_argument('--kind',required=True,choices=datasets.kinds)
+    c.add_argument('--source',required=True,help='where the data come from')
+    c.add_argument('--authorization',required=True,help='why they may be used here')
+    c.add_argument('--non-patient',action='store_true',help='confirm that no patient data are included (required)')
+    c=commands.add_parser('study',help='train on each source and compare the models')
+    c.add_argument('--train',nargs='+',required=True,metavar='NAME')
+    c.add_argument('--external',nargs='*',default=[],metavar='NAME')
     a=parser.parse_args()
     if a.command=='list':
         show()
@@ -79,6 +105,13 @@ def main():
         result=server.provenance.trace(server.record(a.id))
         print(json.dumps(result,indent=1))
         return not result['complete']
+    elif a.command=='import':
+        import_data(a)
+    elif a.command=='study':
+        record=finish(server.study(server.Study(train=[dict(name=n) for n in a.train],external=[dict(name=n) for n in a.external])))
+        for f in record['study']['results']['findings']:
+            print('supported    ' if f['supported'] else 'not supported',f['topic']+':',f['text'])
+        print('Study',record['id'])
     else:
         Path(a.file).write_bytes(server.provenance.bundle(server.record(a.id)))
         print('Wrote',a.file)
@@ -86,5 +119,5 @@ def main():
 if __name__=='__main__':
     try:
         sys.exit(main())
-    except (registry.Conflict,registry.NotFound,registry.IntegrityError,ValueError,server.HTTPException) as exc:
+    except (registry.Conflict,registry.NotFound,registry.IntegrityError,ValueError,OSError,server.HTTPException) as exc:
         sys.exit(f"Error: {getattr(exc,'detail',exc)}")

@@ -8,14 +8,23 @@ import xgboost as xgb
 # Seed and size of each synthetic set
 sets={'training':(42,32768),'calibration':(42,2048),'validation':(43,4096),'test':(44,4096)}
 
-def simulate(seed,n):
-    r=np.random.default_rng(seed)
-    y=r.uniform(.2,1,(n,1))
-    depth=r.uniform(.35,1.3,(n,1))
+def optics(y,depth,amplitude,power,absorption=1):
+    """Noise-free reflectance. Every argument is a scalar or a column with one row per spectrum."""
     # Illustrative relative absorber coefficients, not measured extinction tables
     mu=y*np.array([.12,.18,.42])+(1-y)*np.array([1.2,.43,.28])
-    scatter=r.uniform(.5,.95,(n,1))*(np.array([660,730,850])/730)**r.uniform(-.45,.05,(n,1))
-    return np.clip(scatter*np.exp(-depth*mu)+r.normal(0,.003,(n,3)),.001,1).astype('f'),y.astype('f')
+    scatter=amplitude*(np.array([660,730,850])/730)**power
+    return scatter*np.exp(-depth*(absorption*mu))
+
+def draw(seed,n):
+    """Random samples of the analytic simulator: spectra, and the optical parameters behind them."""
+    r=np.random.default_rng(seed)
+    # The order of the draws is part of the identity of every synthetic dataset
+    p=dict(y=r.uniform(.2,1,(n,1)),depth=r.uniform(.35,1.3,(n,1)),amplitude=r.uniform(.5,.95,(n,1)),power=r.uniform(-.45,.05,(n,1)))
+    return np.clip(optics(**p)+r.normal(0,.003,(n,3)),.001,1),p
+
+def simulate(seed,n):
+    x,p=draw(seed,n)
+    return x.astype('f'),p['y'].astype('f')
 
 def features(x):
     if x.ndim!=2 or x.shape[1]!=3 or not np.isfinite(x).all() or x.min()<0 or x.max()>1 or (x.sum(1)<1e-6).any():
