@@ -5,11 +5,18 @@ import torch, onnxruntime as rt, onnx, psutil
 from spectral import features,simulate,reference,sets,xgb
 import registry
 
-files={'torch':'base.pt','tree':'tree.ubj','onnx':'base.onnx','fused':'optimized.onnx','int8':'static.onnx','cuda':'base.pt','half':'base.pt','ort_gpu':'base.onnx','trt':'base.onnx'}
+files={'torch':'base.pt','tree':'tree.ubj','onnx':'base.onnx','fused':'optimized.onnx','int8':'static.onnx','cuda':'base.pt','half':'base.pt','ort_gpu':'base.onnx','trt':'base.onnx','mps':'base.pt','mps_half':'base.pt','coreml':'base.onnx'}
 gpu={'cuda','half','ort_gpu','trt'}
-providers={'ort_gpu':'CUDAExecutionProvider','trt':'TensorrtExecutionProvider'}
-# GPU engines run the same artifacts as the CPU ones
-models={**{k:k for k in registry.seeds},'cuda':'torch','half':'torch','ort_gpu':'onnx','trt':'onnx'}
+apple={'mps','mps_half','coreml'}
+accelerated=gpu|apple
+providers={'ort_gpu':'CUDAExecutionProvider','trt':'TensorrtExecutionProvider','coreml':'CoreMLExecutionProvider'}
+# ML Program keeps FP32 on the CPU and GPU. The Neural Engine is left out because it computes in FP16 only
+options={'coreml':{'ModelFormat':'MLProgram','MLComputeUnits':'CPUAndGPU'}}
+devices={'cuda':'cuda','half':'cuda','mps':'mps','mps_half':'mps'}
+# Accelerated engines run the same artifacts as the CPU ones
+models={**{k:k for k in registry.seeds},**{k:'onnx' if k in providers else 'torch' for k in accelerated}}
+# Largest accepted difference between raw outputs and the CPU PyTorch reference, see docs/BIL-005.md
+limits={'torch':1e-5,'onnx':1e-5,'fused':1e-5,'int8':.06,'cuda':.001,'ort_gpu':.001,'trt':.001,'mps':.001,'coreml':.001,'half':.01,'mps_half':.01}
 # A version may be promoted only within these limits, measured on the validation set
 gates={'torch':{'mae':.06},'tree':{'mae':.06},'onnx':{'max_delta':1e-5,'mae_change':.003},'fused':{'max_delta':1e-5,'mae_change':.003},'int8':{'max_delta':.06,'mae_change':.003}}
 
@@ -41,11 +48,20 @@ def hardware():
         # platform.processor() names only the architecture on Linux. ARM has no model name here
         names=[line.split(':',1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')]
         cpu=names[0] if names else cpu or platform.machine()
-    return dict(cpu=cpu,os=platform.platform(),ram_GiB=round(psutil.virtual_memory().total/2**30,2),python=platform.python_version(),torch=torch.__version__,ort=rt.__version__,cuda=torch.version.cuda,providers=rt.get_available_providers(),gpu=monitor())
+    return dict(cpu=cpu,os=platform.platform(),ram_GiB=round(psutil.virtual_memory().total/2**30,2),python=platform.python_version(),torch=torch.__version__,ort=rt.__version__,cuda=torch.version.cuda,mps=torch.backends.mps.is_available(),providers=rt.get_available_providers(),gpu=monitor())
 
 def usable(k):
     """Whether this host can run an engine, whatever its artifact."""
-    return k not in gpu or (torch.cuda.is_available() and (k not in providers or providers[k] in rt.get_available_providers()))
+    if k in gpu and not torch.cuda.is_available() or devices.get(k)=='mps' and not torch.backends.mps.is_available():
+        return False
+    return k not in providers or providers[k] in rt.get_available_providers()
+
+def synchronize(k):
+    """Wait until the device of a PyTorch engine is idle."""
+    if k in gpu:
+        torch.cuda.synchronize()
+    elif k in devices:
+        torch.mps.synchronize()
 
 def available(k,release=None):
     found=(release or registry.current())['members'].get(models[k])
@@ -57,33 +73,44 @@ def load(k,version=None):
         raise ValueError('Backend unavailable')
     return build(k,registry.get((version or active(k))['sha256']))
 
-def build(k,data):
+def build(k,data,threads=1,level=None,profile=None):
+    """Build an engine from model bytes. The returned function carries its PyTorch `model` or ONNX Runtime `session`.
+
+    `threads`, `level` (graph optimization) and `profile` (file prefix) apply to ONNX Runtime and serve measurements.
+    """
     if k=='tree':
         m=xgb.Booster(params={"nthread":1})
         m.load_model(bytearray(data))
         return lambda x:m.inplace_predict(x).reshape(-1,1)
-    if k in ('torch','cuda','half'):
+    if models[k]=='torch':
         m=reference(io.BytesIO(data))
-        if k in gpu:
-            m.cuda()
-        if k=='half':
+        if k in devices:
+            m.to(devices[k])
+        if k in ('half','mps_half'):
             m.half()
         @torch.inference_mode()
         def run(x):
             z=torch.from_numpy(x).to(next(m.parameters()))
             return m(z).float().cpu().numpy()
+        run.model=m
         return run
     opt=rt.SessionOptions()
-    opt.intra_op_num_threads=1
-    opt.graph_optimization_level=rt.GraphOptimizationLevel.ORT_DISABLE_ALL if k=='onnx' else rt.GraphOptimizationLevel.ORT_ENABLE_ALL
+    opt.intra_op_num_threads=threads
+    opt.graph_optimization_level=getattr(rt.GraphOptimizationLevel,level or ('ORT_DISABLE_ALL' if k=='onnx' else 'ORT_ENABLE_ALL'))
+    if profile:
+        opt.enable_profiling=True
+        opt.profile_file_prefix=profile
     p=providers.get(k,'CPUExecutionProvider')
-    if k in gpu:
+    if k in accelerated:
         opt.add_session_config_entry('session.disable_cpu_ep_fallback','1')
-    s=rt.InferenceSession(data,opt,providers=[p])
+    s=rt.InferenceSession(data,opt,providers=[(p,options.get(k,{}))])
     s.disable_fallback()
     if s.get_providers()[0]!=p:
         raise RuntimeError('Provider mismatch')
-    return lambda x:s.run(None,{'bands':x})[0]
+    def run(x):
+        return s.run(None,{'bands':x})[0]
+    run.session=s
+    return run
 
 def validate(raw,n):
     """Return a raw engine output unchanged if it holds one finite value for each of n spectra."""
@@ -194,8 +221,7 @@ def benchmark(k,batch,reps=50,release=None):
         z=features(x[:batch])
         b=time.perf_counter_ns()
         pred=run(z)
-        if k in gpu:
-            torch.cuda.synchronize()
+        synchronize(k)
         c=time.perf_counter_ns()
         postprocess(pred,batch)
         e=time.perf_counter_ns()
@@ -203,10 +229,9 @@ def benchmark(k,batch,reps=50,release=None):
             rows.append([(b-a)/1e6,(c-b)/1e6,(e-c)/1e6,(e-a)/1e6])
     pre,lat,post,total=np.array(rows).T
     quality=evaluate(run,ref,x,y,batch)
-    limit={'int8':.06,'half':.01,'cuda':.001,'ort_gpu':.001,'trt':.001}.get(k,1e-5)
-    if k!='tree' and (quality['max_delta']>limit or quality['mae_change']>.003):
+    if k in limits and (quality['max_delta']>limits[k] or quality['mae_change']>.003):
         raise ValueError(f'Quality gate failed {quality}')
-    return dict(engine=k,batch=batch,load_ms=loading,p50=float(np.median(lat)),p95=float(np.percentile(lat,95)),p99=float(np.percentile(lat,99)),mean_ms=float(lat.mean()),pre_ms=float(pre.mean()),post_ms=float(post.mean()),e2e_ms=float(total.mean()),spectra_s=int(batch*1000/total.mean()),rss_MiB=psutil.Process().memory_info().rss/2**20,torch_peak_bytes=torch.cuda.max_memory_allocated() if k in ('cuda','half') else None,device_sample=monitor() if k in gpu else None,model=version['model'],version=version['version'],bytes=version['bytes'],sha256=version['sha256'],raw_ms=rows,**quality)
+    return dict(engine=k,batch=batch,load_ms=loading,p50=float(np.median(lat)),p95=float(np.percentile(lat,95)),p99=float(np.percentile(lat,99)),mean_ms=float(lat.mean()),pre_ms=float(pre.mean()),post_ms=float(post.mean()),e2e_ms=float(total.mean()),spectra_s=int(batch*1000/total.mean()),rss_MiB=psutil.Process().memory_info().rss/2**20,torch_peak_bytes=torch.cuda.max_memory_allocated() if devices.get(k)=='cuda' else None,device_sample=monitor() if k in gpu else None,model=version['model'],version=version['version'],bytes=version['bytes'],sha256=version['sha256'],raw_ms=rows,**quality)
 
 if __name__=='__main__':
     # Registers and validates new candidates from the active PyTorch version

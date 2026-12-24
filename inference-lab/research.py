@@ -4,7 +4,7 @@
 them. Both depend only on their arguments, so an exported study can be repeated.
 Research use only. Nothing here is a clinical validation. See docs/BIL-004.md.
 """
-import io
+import io,os
 import numpy as np
 import torch
 from scipy.spatial import cKDTree
@@ -145,7 +145,8 @@ class Detector:
         self.tree=cKDTree(training/self.scale)
         self.threshold=float(np.quantile(self.score(calibration),p['quantile'],method='higher'))
     def score(self,f):
-        return self.tree.query(f/self.scale,k=self.neighbours)[0].mean(1)
+        # Threads do not change the distances. This search takes most of the time of an image analysis
+        return self.tree.query(f/self.scale,k=self.neighbours,workers=min(4,os.cpu_count() or 1))[0].mean(1)
     def outside(self,f):
         return self.score(f)>self.threshold
 

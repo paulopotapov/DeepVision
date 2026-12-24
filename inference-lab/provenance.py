@@ -72,6 +72,13 @@ def seal(record):
     record['digest']=identity({k:v for k,v in record.items() if k!='digest'})
     return record
 
+def sealed(record):
+    return record.get('digest')==identity({k:v for k,v in record.items() if k!='digest'})
+
+def conditions(p):
+    """What must be unchanged for a measurement of an engine to stay valid, besides its models."""
+    return dict(environment=p['environment']['sha256'],processing=p['processing']['sha256'],engines=p['code']['files']['engines.py'])
+
 def stored(record):
     """Every stored object that a record refers to, as (path in an export, SHA-256)."""
     p=record['provenance']
@@ -106,7 +113,7 @@ def trace(record):
     if 'provenance' not in record:
         return dict(id=record['id'],status=record['status'],complete=False,problems=['Recorded without full provenance. Data, processing and package versions were not identified'],provenance=None)
     problems=[]
-    if record.get('digest')!=identity({k:v for k,v in record.items() if k!='digest'}):
+    if not sealed(record):
         problems.append('The record does not match its own digest')
     p=record['provenance']
     if not p.get('code'):

@@ -1,6 +1,6 @@
 const { useState: S, useEffect: E } = React;
-const names = { torch: 'PyTorch FP32', tree: 'XGBoost', onnx: 'ONNX FP32', fused: 'ONNX fused', int8: 'ONNX INT8', cuda: 'CUDA FP32', half: 'CUDA FP16', ort_gpu: 'ONNX CUDA', trt: 'TensorRT EP' };
-const pages = ['Overview', 'Image analysis', 'Model registry', 'Optimization lab', 'Benchmarks', 'GPU monitor', 'Reports', 'Research'];
+const names = { torch: 'PyTorch FP32', tree: 'XGBoost', onnx: 'ONNX FP32', fused: 'ONNX fused', int8: 'ONNX INT8', cuda: 'CUDA FP32', half: 'CUDA FP16', ort_gpu: 'ONNX CUDA', trt: 'TensorRT EP', mps: 'Apple MPS FP32', mps_half: 'Apple MPS FP16', coreml: 'Apple CoreML' };
+const pages = ['Overview', 'Image analysis', 'Model registry', 'Optimization lab', 'Benchmarks', 'Acceleration', 'Reports', 'Research'];
 async function api(url, body) {
     const r = await fetch('/api/' + url, body === undefined ? {} : { method: 'POST', body, headers: typeof body === 'string' ? { 'Content-Type': 'application/json' } : {} });
     const j = await r.json();
@@ -116,7 +116,7 @@ function Registry({ busy, task, runs }) {
                 "ACTIVE RELEASE ",
                 d.active ?? '—'),
             React.createElement("h2", null, "Model versions"),
-            React.createElement("p", null, "Synthetic training data. GPU paths unvalidated. A version can be promoted after it passes validation. ONNX variants must be validated against the PyTorch version of the same release, so promote them together when PyTorch changes."),
+            React.createElement("p", null, "Synthetic training data. A version can be promoted after it passes validation. ONNX variants must be validated against the PyTorch version of the same release, so promote them together when PyTorch changes."),
             React.createElement("div", { className: "scroll" },
                 React.createElement("table", null,
                     React.createElement("thead", null,
@@ -431,6 +431,147 @@ function Research({ busy, task, history }) {
                 r.study.train.join(', '))))),
         open && open.id === current ? React.createElement(StudyView, { key: open.id, r: open }) : current && React.createElement("p", null, "Loading study\u2026"));
 }
+const share = ['pre', 'inference', 'post'], shareInk = ['#257de0', '#f47230', '#00b894'], mid = l => [...l].sort((a, b) => a - b)[l.length >> 1];
+function Measured({ r }) {
+    const a = r.acceleration, [batch, A] = S(4096), i = a.protocol.batches.indexOf(batch), ran = a.engines.filter(e => e.batches), failed = a.engines.filter(e => e.error);
+    const verdict = (e, o) => { const c = a.comparisons.find(c => c.engine === e && c.reference === o && c.batch === batch); return c ? (c.verdict === 'no clear difference' ? '= no clear difference' : (c.verdict === 'faster' ? '▲ ' : '▼ ') + c.ratio.toFixed(2) + '×') : '—'; };
+    const best = e => a.comparisons.find(c => c.engine === e && c.reference !== 'torch' && c.batch === batch)?.reference;
+    return React.createElement(React.Fragment, null,
+        React.createElement("section", null,
+            React.createElement("small", null,
+                "MEASUREMENT ",
+                r.id.slice(0, 8),
+                " \u00B7 ",
+                r.date.slice(0, 16).replace('T', ' '),
+                " UTC \u00B7 ",
+                r.hardware.gpu?.device || r.hardware.cpu),
+            React.createElement("h2", null, "Latency and equivalence"),
+            React.createElement("select", { "aria-label": "Measured batch", value: batch, onChange: e => A(+e.target.value) }, a.protocol.batches.map(b => React.createElement("option", { key: b, value: b },
+                b.toLocaleString(),
+                " spectra"))),
+            React.createElement("div", { className: "scroll" },
+                React.createElement("table", null,
+                    React.createElement("thead", null,
+                        React.createElement("tr", null, ['Engine', 'P50 · ms', 'P95', 'P99', 'Spectra / s', 'Max Δ', 'Limit', 'Whole path vs. PyTorch', 'vs. fastest CPU'].map(h => React.createElement("th", { key: h }, h)))),
+                    React.createElement("tbody", null, ran.map(e => { const b = e.batches[i]; return React.createElement("tr", { key: e.engine },
+                        React.createElement("td", null, names[e.engine]),
+                        React.createElement("td", null, b.p50.toFixed(4)),
+                        React.createElement("td", null, b.p95.toFixed(4)),
+                        React.createElement("td", null, b.p99.toFixed(4)),
+                        React.createElement("td", null, b.spectra_s.toLocaleString()),
+                        React.createElement("td", null, e.equivalent === null ? '—' : b.max_delta.toPrecision(2)),
+                        React.createElement("td", null, e.equivalent === null ? 'Other model' : a.limits[e.engine]),
+                        React.createElement("td", null, verdict(e.engine, 'torch')),
+                        React.createElement("td", null, best(e.engine) ? verdict(e.engine, best(e.engine)) : '—')); })))),
+            failed.map(e => React.createElement("p", { key: e.engine },
+                React.createElement("b", { className: "no" },
+                    names[e.engine],
+                    " not validated"),
+                " ",
+                e.error)),
+            React.createElement("p", null,
+                "Faster or slower is stated only if every one of ",
+                a.protocol.processes,
+                " separate processes agrees. P50, P95 and P99 cover inference with transfers. Synthetic spectra."),
+            React.createElement("h3", null, "Where the time goes"),
+            ran.map(e => { const b = e.batches[i]; return React.createElement("div", { className: "stage", key: e.engine },
+                React.createElement("span", null, names[e.engine]),
+                React.createElement("div", null, share.map((s, j) => React.createElement("i", { key: s, title: s + ' ' + pct(b.share[s]), style: { width: 100 * b.share[s] + '%', background: shareInk[j] } }))),
+                React.createElement("small", null,
+                    "at most ",
+                    b.ceiling.toFixed(1),
+                    "\u00D7 faster")); }),
+            React.createElement("div", { className: "legend" },
+                ['Preprocessing', 'Inference and transfers', 'Output checks'].map((n, j) => React.createElement("label", { key: n },
+                    React.createElement("i", { style: { background: shareInk[j] } }),
+                    n)),
+                React.createElement("small", null, "The limit on the right is what instant inference would give"))),
+        React.createElement("section", null,
+            React.createElement("h2", null, "Cold start, memory and precision"),
+            React.createElement("div", { className: "scroll" },
+                React.createElement("table", null,
+                    React.createElement("thead", null,
+                        React.createElement("tr", null, ['Engine', 'Process start · ms', 'Model load', 'First inference', 'Warm P50', 'Memory growth · MiB', 'Device · MiB', 'Δ MAE', 'Max Δ, whole input domain'].map(h => React.createElement("th", { key: h }, h)))),
+                    React.createElement("tbody", null, ran.map(e => React.createElement("tr", { key: e.engine },
+                        React.createElement("td", null, names[e.engine]),
+                        React.createElement("td", null, mid(e.cold.import_ms).toFixed(0)),
+                        React.createElement("td", null, mid(e.cold.load_ms).toFixed(2)),
+                        React.createElement("td", null, mid(e.cold.first_ms).toFixed(2)),
+                        React.createElement("td", null, e.batches[a.protocol.batches.indexOf(a.protocol.cold_batch)].p50.toFixed(2)),
+                        React.createElement("td", null, mid(e.memory.map(m => m.growth)).toFixed(0)),
+                        React.createElement("td", null, e.device_memory ? (e.device_memory.peak ?? e.device_memory.current).toFixed(1) : '—'),
+                        React.createElement("td", null, e.metrics.mae_change.toExponential(1)),
+                        React.createElement("td", null, e.equivalent === null ? '—' : e.domain_delta.toPrecision(2))))))),
+            React.createElement("p", null,
+                "Process start loads every library and is the same work for all engines. First inference and warm P50 use ",
+                a.protocol.cold_batch.toLocaleString(),
+                " spectra. The input domain covers every ratio between the bands, far beyond the training range."),
+            a.engines[0].half_on_cpu && React.createElement("p", null,
+                "FP16 arithmetic changes the PyTorch output by at most ",
+                a.engines[0].half_on_cpu.metrics.max_delta.toPrecision(2),
+                " on the test set and ",
+                a.engines[0].half_on_cpu.domain_delta.toPrecision(2),
+                " on the whole domain. This was computed on the CPU and says nothing about speed."),
+            a.sweep?.rows && React.createElement("details", null,
+                React.createElement("summary", null, "ONNX graph optimization and threads"),
+                React.createElement("div", { className: "scroll" },
+                    React.createElement("table", null,
+                        React.createElement("thead", null,
+                            React.createElement("tr", null, ['Graph optimization', 'Threads', 'Batch', 'Median · ms', 'Range of medians', 'Max Δ'].map(h => React.createElement("th", { key: h }, h)))),
+                        React.createElement("tbody", null, a.sweep.rows.map(s => React.createElement("tr", { key: s.level + s.threads + s.batch },
+                            React.createElement("td", null, s.level.replace('ORT_', '').replace('ENABLE_', '').replace('_ALL', '').toLowerCase()),
+                            React.createElement("td", null, s.threads),
+                            React.createElement("td", null, s.batch.toLocaleString()),
+                            React.createElement("td", null, mid(s.medians).toFixed(3)),
+                            React.createElement("td", null,
+                                Math.min(...s.medians).toFixed(3),
+                                "\u2013",
+                                Math.max(...s.medians).toFixed(3)),
+                            React.createElement("td", null, s.max_delta.toPrecision(2)))))))),
+            React.createElement("div", { className: "links" },
+                React.createElement("a", { href: '/api/report/' + r.id }, "\u2193 JSON"),
+                React.createElement("a", { href: '/api/export/' + r.id, download: true }, "\u2193 Reproducible export"))));
+}
+function Acceleration({ s, busy, task, history }) {
+    const h = s.hardware, runs = history.filter(r => r.kind === 'acceleration' && r.status === 'passed').sort((a, b) => b.date.localeCompare(a.date)), [id, I] = S(''), [open, O] = S(null), current = id || runs[0]?.id;
+    E(() => { if (current && open?.id !== current) {
+        O(null);
+        api('report/' + current).then(O).catch(() => O(null));
+    } }, [current]);
+    const reason = (k, m) => m.state === 'validated' ? (m.certificate ? 'Measured ' + m.certificate.date.slice(0, 16).replace('T', ' ') + ' UTC' : 'Checked by its validation gate') : m.state === 'unavailable' ? 'Not supported by this computer' : m.certificate?.error || 'Not measured under the current conditions';
+    return React.createElement(React.Fragment, null,
+        React.createElement("section", null,
+            React.createElement("h2", null, "Engines on this computer"),
+            React.createElement("p", null, "An accelerated engine is experimental until it is measured here and matches PyTorch. Image analysis offers validated engines only. A change of driver, package, model or engine code makes it experimental again."),
+            React.createElement("div", { className: "scroll" },
+                React.createElement("table", null,
+                    React.createElement("thead", null,
+                        React.createElement("tr", null, ['Engine', 'Device', 'State', ''].map((t, i) => React.createElement("th", { key: i }, t)))),
+                    React.createElement("tbody", null, Object.entries(s.models).map(([k, m]) => React.createElement("tr", { key: k },
+                        React.createElement("td", null, names[k]),
+                        React.createElement("td", null, ['mps', 'mps_half', 'coreml'].includes(k) ? 'Apple' : m.accelerated ? 'NVIDIA' : 'CPU'),
+                        React.createElement("td", null,
+                            React.createElement("b", { className: m.state === 'validated' ? 'live' : m.state === 'experimental' ? 'no' : '' }, m.state)),
+                        React.createElement("td", { className: "wrap" }, reason(k, m))))))),
+            React.createElement("button", { disabled: !!busy, onClick: () => task('Measuring engines', async () => { const r = await api('acceleration', 'null'); if (r.status === 'passed') {
+                    O(null);
+                    I(r.id);
+                } return r; }) }, "Measure engines"),
+            React.createElement("p", null, "Three separate processes per engine. Takes a minute or more. Close other programs for steadier results.")),
+        React.createElement("section", null,
+            React.createElement("h2", null, h.gpu?.device || 'NVIDIA telemetry unavailable'),
+            React.createElement("p", null, "Device 0 \u00B7 sampled every five seconds"),
+            React.createElement("div", { className: "facts" }, Object.entries(h.gpu || { CUDA: h.cuda, MPS: h.mps, Providers: h.providers }).map(([k, v]) => React.createElement("div", { key: k },
+                React.createElement("small", null, k),
+                React.createElement("strong", null, String(v ?? 'Unavailable')))))),
+        runs.length > 1 && React.createElement(React.Fragment, null,
+            "Measurement ",
+            React.createElement("select", { "aria-label": "Measurement", value: current, onChange: e => I(e.target.value) }, runs.map(r => React.createElement("option", { key: r.id, value: r.id },
+                r.date.slice(0, 16).replace('T', ' '),
+                " UTC \u00B7 ",
+                r.hardware.gpu?.device || r.hardware.cpu)))),
+        open && open.id === current ? React.createElement(Measured, { key: open.id, r: open }) : current && React.createElement("p", null, "Loading measurement\u2026"));
+}
 function App() {
     const [page, P] = S(0), [s, U] = S(null), [busy, B] = S(''), [err, F] = S(''), [model, M] = S('torch'), [file, H] = S(null), [out, O] = S(null), [batch, A] = S(1024), [keys, K] = S(['torch', 'tree', 'onnx', 'fused', 'int8']), [target, T] = S('fused'), [result, R] = S(null), [id, I] = S(''), [source, V] = S(''), [versions, W] = S([]);
     const refresh = () => api('status').then(U).catch(e => F(e.message));
@@ -455,7 +596,7 @@ function App() {
     }
     if (!s)
         return React.createElement("main", null, err || 'Connecting to lab…');
-    const h = s.hardware, models = Object.keys(s.models), enabled = models.filter(k => s.models[k].available), history = s.history, runs = history.filter(r => r.kind === 'benchmark' && r.status === 'passed').sort((a, b) => b.date.localeCompare(a.date)), run = runs.find(r => r.id === id) || runs[0];
+    const h = s.hardware, models = Object.keys(s.models), enabled = models.filter(k => s.models[k].available), validated = models.filter(k => s.models[k].state === 'validated'), history = s.history, runs = history.filter(r => r.kind === 'benchmark' && r.status === 'passed').sort((a, b) => b.date.localeCompare(a.date)), run = runs.find(r => r.id === id) || runs[0];
     const facts = (o) => React.createElement("div", { className: "facts" }, Object.entries(o).map(([k, v]) => React.createElement("div", { key: k },
         React.createElement("small", null, k),
         React.createElement("strong", null, String(v ?? 'Unavailable')))));
@@ -479,20 +620,20 @@ function App() {
             React.createElement("h1", null, pages[page]),
             err && React.createElement("p", { role: "alert" }, err),
             page === 0 && React.createElement(React.Fragment, null,
-                facts({ 'Available engines': enabled.length, 'Processor': h.cpu, 'GPU telemetry': h.gpu?.device || 'Unavailable', 'Benchmark runs': runs.length }),
+                facts({ 'Validated engines': validated.length, 'Processor': h.cpu, 'GPU telemetry': h.gpu?.device || 'Unavailable', 'Benchmark runs': runs.length }),
                 React.createElement("section", null,
                     React.createElement("small", null,
                         "LOCAL RUNTIME \u00B7 PYTORCH ",
                         h.torch),
                     React.createElement("h2", null, "Three-band oxygenation regression"),
-                    React.createElement("p", null, enabled.map(k => names[k]).join('  ·  ')),
+                    React.createElement("p", null, validated.map(k => names[k]).join('  ·  ')),
                     React.createElement("button", { onClick: () => P(1) }, "Analyze spectra \u2192")),
                 React.createElement(Chart, { run: runs[0] })),
             page === 1 && React.createElement("section", null,
                 React.createElement("h2", null, "Reflectance input"),
                 React.createElement("p", null, "Leave empty for a synthetic field. Upload headerless CSV triples [0,1] or RGB PNG/TIFF encoding 660, 730, 850 nm in that order. Ordinary photos are unsuitable. 4 MiB maximum."),
                 React.createElement("input", { type: "file", accept: ".csv,.png,.tif,.tiff", onChange: e => { H(e.target.files[0]); O(null); } }),
-                React.createElement("select", { value: model, onChange: e => M(e.target.value) }, enabled.map(k => React.createElement("option", { key: k, value: k }, names[k]))),
+                React.createElement("select", { value: model, onChange: e => M(e.target.value) }, validated.map(k => React.createElement("option", { key: k, value: k }, names[k]))),
                 React.createElement("button", { disabled: !!busy, onClick: () => task('Analyzing', async () => { O(null); O(await api('infer/' + model + '?fmt=' + (!file ? 'sample' : /\.csv$/i.test(file.name) ? 'csv' : 'image'), file || '')); }) }, "Run inference"),
                 out && React.createElement(React.Fragment, null,
                     React.createElement("h2", null,
@@ -561,13 +702,7 @@ function App() {
                     r.batch))),
                 React.createElement(Chart, { run: run }),
                 React.createElement(Tradeoff, { run: run })),
-            page === 5 && React.createElement("section", null,
-                React.createElement("h2", null, h.gpu?.device || 'NVIDIA telemetry unavailable'),
-                React.createElement("p", null, "Device 0 \u00B7 sampled every five seconds \u00B7 GPU engines unvalidated"),
-                facts(h.gpu || { CUDA: h.cuda, Providers: h.providers }),
-                React.createElement("p", null,
-                    "Lab job \u00B7 ",
-                    s.active || busy || 'Idle')),
+            page === 5 && React.createElement(Acceleration, { s: s, busy: busy, task: task, history: history }),
             page === 6 && React.createElement("section", null,
                 React.createElement("h2", null, "Experiment archive"),
                 React.createElement("p", null,
