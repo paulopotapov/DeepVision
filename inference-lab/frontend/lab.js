@@ -83,10 +83,159 @@ function Tradeoff({ run }) {
             "\u25CF ",
             names[r.engine])));
 }
+const kinds = ['torch', 'tree', 'onnx', 'fused', 'int8'];
+function verdict(v) {
+    const c = v.validations[v.validations.length - 1];
+    return !c ? 'Not validated' : c.passed ? 'Passed' : 'Failed';
+}
+function Registry({ busy, task, runs }) {
+    const [d, D] = S(null), [pick, K] = S({}), [note, N] = S(''), [check, C] = S(null);
+    const refresh = () => api('registry').then(D);
+    E(() => { task('Loading registry', refresh); }, []);
+    if (!d)
+        return React.createElement("p", null, "Loading registry\u2026");
+    const active = d.releases.find(r => r.id === d.active)?.members || {};
+    const act = (label, url, body) => task(label, async () => {
+        try {
+            const j = await api(url, body === undefined ? '' : JSON.stringify(body));
+            if (body !== undefined) {
+                K({});
+                N('');
+            }
+            return j;
+        }
+        finally {
+            await refresh();
+        }
+    });
+    const chosen = Object.entries(pick).filter(([m, n]) => n);
+    const label = v => v.model + ' v' + v.version;
+    return React.createElement(React.Fragment, null,
+        React.createElement("section", null,
+            React.createElement("small", null,
+                "ACTIVE RELEASE ",
+                d.active ?? '—'),
+            React.createElement("h2", null, "Model versions"),
+            React.createElement("p", null, "Synthetic training data. GPU paths unvalidated. A version can be promoted after it passes validation. ONNX variants must be validated against the PyTorch version of the same release, so promote them together when PyTorch changes."),
+            React.createElement("div", { className: "scroll" },
+                React.createElement("table", null,
+                    React.createElement("thead", null,
+                        React.createElement("tr", null, ['Promote', 'Version', 'SHA-256', 'Origin', 'Created · UTC', 'Last validation', 'MAE', 'Runs', ''].map((t, i) => React.createElement("th", { key: i }, t)))),
+                    React.createElement("tbody", null, kinds.flatMap(m => d.versions.filter(v => v.model === m)).map(v => {
+                        const c = v.validations[v.validations.length - 1], on = active[v.model] === v.version;
+                        return React.createElement("tr", { key: v.id },
+                            React.createElement("td", null, on ? React.createElement("b", { className: "live" }, "Active") : React.createElement("input", { type: "checkbox", "aria-label": 'Select ' + label(v), checked: pick[v.model] === v.version, onChange: () => K({ ...pick, [v.model]: pick[v.model] === v.version ? 0 : v.version }) })),
+                            React.createElement("td", null,
+                                names[v.model],
+                                " v",
+                                v.version),
+                            React.createElement("td", null,
+                                React.createElement("code", { title: v.sha256 }, v.sha256.slice(0, 12))),
+                            React.createElement("td", null, v.origin),
+                            React.createElement("td", null, v.created.slice(0, 16).replace('T', ' ')),
+                            React.createElement("td", { title: c?.detail.error || '' }, verdict(v)),
+                            React.createElement("td", null, c?.detail.metrics.mae?.toFixed(6) ?? '—'),
+                            React.createElement("td", null, runs.filter(r => [...(r.provenance?.models || []), ...(r.provenance?.outputs || [])].some(x => x.model === v.model && x.version === v.version)).length),
+                            React.createElement("td", null,
+                                React.createElement("button", { className: "quiet", "aria-label": 'Validate ' + label(v), disabled: !!busy, onClick: () => act('Validating', 'registry/validate/' + v.model + '/' + v.version) }, "Validate")));
+                    })))),
+            React.createElement("input", { type: "text", className: "note", "aria-label": "Release note", placeholder: "Release note (optional)", maxLength: 200, value: note, onChange: e => N(e.target.value) }),
+            React.createElement("button", { disabled: !!busy || !chosen.length, onClick: () => act('Promoting', 'registry/promote', { members: Object.fromEntries(chosen), expected: d.active, note }) }, chosen.length ? 'Promote ' + chosen.map(([m, n]) => m + ' v' + n).join(', ') : 'Select versions to promote')),
+        React.createElement("section", null,
+            React.createElement("h2", null, "Releases"),
+            d.releases.map(r => {
+                const same = JSON.stringify(Object.entries(r.members).sort()) === JSON.stringify(Object.entries(active).sort());
+                return React.createElement("div", { className: "line release", key: r.id },
+                    React.createElement("b", null,
+                        "Release ",
+                        r.id),
+                    " ",
+                    r.created.slice(0, 16).replace('T', ' '),
+                    " UTC \u00B7 ",
+                    r.action,
+                    r.source ? ' to release ' + r.source : '',
+                    " \u00B7 ",
+                    kinds.filter(m => r.members[m]).map(m => m + ' v' + r.members[m]).join(', '),
+                    r.note && React.createElement("em", { className: "remark" }, r.note),
+                    r.id === d.active ? React.createElement("span", null, "Active") : same ? React.createElement("span", null, "Same models as active") : React.createElement("button", { className: "quiet", "aria-label": 'Roll back to release ' + r.id, disabled: !!busy, onClick: () => act('Rolling back', 'registry/rollback', { release: r.id, expected: d.active }) }, "Roll back"));
+            })),
+        React.createElement("section", null,
+            React.createElement("h2", null, "Datasets"),
+            d.datasets.length ? d.datasets.map(x => React.createElement("div", { className: "line", key: x.id },
+                React.createElement("b", null,
+                    x.name,
+                    " v",
+                    x.version),
+                " ",
+                x.detail.rows.toLocaleString(),
+                " spectra \u00B7 seed ",
+                x.detail.seed,
+                " ",
+                React.createElement("code", { title: x.sha256 }, x.sha256.slice(0, 12)))) : React.createElement("p", null, "Datasets are registered by the first experiment that uses them.")),
+        React.createElement("section", null,
+            React.createElement("h2", null, "Integrity"),
+            React.createElement("p", null, "Re-hash every stored model, dataset and source file."),
+            React.createElement("button", { disabled: !!busy, onClick: () => task('Verifying', async () => C(await api('registry/verify'))) }, "Verify storage"),
+            check && React.createElement("p", { role: check.intact ? 'status' : 'alert' }, check.intact ? 'All stored files match their SHA-256' : check.problems.join('; '))));
+}
+function Archive({ history, task }) {
+    const [open, O] = S(null);
+    return React.createElement(React.Fragment, null, history.map(r => React.createElement("div", { key: r.id },
+        React.createElement("div", { className: "line" },
+            r.date.slice(0, 19),
+            " UTC \u00B7 ",
+            r.kind,
+            " ",
+            r.batch || '',
+            " \u00B7 ",
+            r.status,
+            React.createElement("div", { className: "links" },
+                React.createElement("button", { className: "quiet", "aria-label": 'Trace ' + r.id.slice(0, 8), onClick: () => open?.id === r.id ? O(null) : task('Tracing', async () => O(await api('trace/' + r.id))) }, "Trace"),
+                React.createElement("a", { href: '/api/report/' + r.id }, "\u2193 JSON"),
+                r.status === 'passed' && r.provenance && React.createElement("a", { href: '/api/export/' + r.id, download: true }, "\u2193 Reproducible export"))),
+        open?.id === r.id && React.createElement("div", { className: "trace" },
+            React.createElement("b", null, open.complete ? 'Models, data, processing and environment identified. Stored files intact.' : 'Not fully traceable'),
+            open.problems.map(x => React.createElement("p", { key: x }, x)),
+            open.provenance?.code && React.createElement("dl", null,
+                [['Models used', open.provenance.models], ['Models created', open.provenance.outputs], ['Data', open.provenance.datasets]].filter(([, l]) => l.length).map(([t, l]) => React.createElement(React.Fragment, { key: t },
+                    React.createElement("dt", null, t),
+                    React.createElement("dd", null, l.map(x => React.createElement("div", { key: (x.model || x.name) + x.version },
+                        x.model || x.name,
+                        " v",
+                        x.version,
+                        " ",
+                        React.createElement("code", null, x.sha256)))))),
+                React.createElement("dt", null, "Processing"),
+                React.createElement("dd", null,
+                    open.provenance.processing.name,
+                    " ",
+                    React.createElement("code", null, open.provenance.processing.sha256)),
+                React.createElement("dt", null, "Code"),
+                React.createElement("dd", null,
+                    React.createElement("code", null, open.provenance.code.sha256),
+                    open.provenance.code.commit && React.createElement("div", null,
+                        "Commit ",
+                        open.provenance.code.commit.slice(0, 12),
+                        open.provenance.code.modified ? ' with local changes' : '')),
+                React.createElement("dt", null, "Environment"),
+                React.createElement("dd", null,
+                    open.provenance.environment.cpu,
+                    " \u00B7 ",
+                    open.provenance.environment.os,
+                    " \u00B7 Python ",
+                    open.provenance.environment.python,
+                    open.provenance.environment.unpinned.length > 0 && React.createElement("div", null,
+                        "Differs from requirements.txt: ",
+                        open.provenance.environment.unpinned.join(', ')),
+                    " ",
+                    React.createElement("code", null, open.provenance.environment.sha256)))))));
+}
 function App() {
-    const [page, P] = S(0), [s, U] = S(null), [busy, B] = S(''), [err, F] = S(''), [model, M] = S('torch'), [file, H] = S(null), [out, O] = S(null), [batch, A] = S(1024), [keys, K] = S(['torch', 'tree', 'onnx', 'fused', 'int8']), [target, T] = S('fused'), [result, R] = S(null), [id, I] = S('');
+    const [page, P] = S(0), [s, U] = S(null), [busy, B] = S(''), [err, F] = S(''), [model, M] = S('torch'), [file, H] = S(null), [out, O] = S(null), [batch, A] = S(1024), [keys, K] = S(['torch', 'tree', 'onnx', 'fused', 'int8']), [target, T] = S('fused'), [result, R] = S(null), [id, I] = S(''), [source, V] = S(''), [versions, W] = S([]);
     const refresh = () => api('status').then(U).catch(e => F(e.message));
     E(() => { refresh(); const t = setInterval(refresh, 5000); return () => clearInterval(t); }, []);
+    E(() => { if (page === 3)
+        api('registry').then(d => W(d.versions)).catch(e => F(e.message)); }, [page, result]);
     async function task(label, fn) {
         B(label);
         F('');
@@ -161,31 +310,34 @@ function App() {
                     React.createElement("div", { className: "maps" },
                         React.createElement(MapView, { data: out, input: true }),
                         React.createElement(MapView, { data: out, input: false })),
-                    React.createElement("a", { download: "prediction.json", href: 'data:application/json,' + encodeURIComponent(JSON.stringify(out.map)) }, "\u2193 Predictions"))),
-            page === 2 && React.createElement("section", null,
-                React.createElement("h2", null, "v1 \u00B7 Synthetic training set, seed 42"),
-                React.createElement("p", null, "MLP 3 \u2192 32 \u2192 32 \u2192 1 \u00B7 ReLU / sigmoid. Independent tree baseline with 120 boosting rounds. GPU paths unvalidated."),
-                models.map(k => React.createElement("div", { className: "line", key: k },
-                    React.createElement("b", null, names[k]),
+                    React.createElement("a", { download: "prediction.json", href: 'data:application/json,' + encodeURIComponent(JSON.stringify(out.map)) }, "\u2193 Predictions"),
                     " ",
-                    s.models[k].file,
-                    " \u00B7 ",
-                    s.models[k].bytes ?? '—',
-                    " B ",
-                    React.createElement("span", null, enabled.includes(k) ? 'Available' : 'Unavailable')))),
+                    React.createElement("a", { download: "prediction-with-provenance.json", href: 'data:application/json,' + encodeURIComponent(JSON.stringify({ map: out.map, raw: out.raw, width: out.width, height: out.height, out_of_range: out.out_of_range, engine: out.engine, provenance: out.provenance })) }, "\u2193 With provenance"))),
+            page === 2 && React.createElement(Registry, { busy: busy, task: task, runs: history }),
             page === 3 && React.createElement("section", null,
                 React.createElement("h2", null, "Convert neural checkpoint"),
-                React.createElement("p", null, "Validate on 4,096 synthetic spectra before replacing the selected artifact."),
-                React.createElement("select", { value: target, onChange: e => { T(e.target.value); R(null); } }, ['onnx', 'fused', 'int8'].map(k => React.createElement("option", { key: k, value: k },
+                React.createElement("p", null, "Creates a candidate and validates it on 4,096 synthetic spectra. The active model does not change until you promote the candidate in the model registry."),
+                React.createElement("select", { "aria-label": "Conversion", value: target, onChange: e => { T(e.target.value); V(''); R(null); } }, ['onnx', 'fused', 'int8'].map(k => React.createElement("option", { key: k, value: k },
                     names[k],
                     " \u00B7 ",
                     k === 'int8' ? 'static QDQ' : 'FP32'))),
-                React.createElement("button", { disabled: !!busy, onClick: () => task('Converting', async () => { R(null); const r = await api('convert/' + target, ''); R(r); return r; }) }, "Convert and validate"),
+                React.createElement("select", { "aria-label": "Source version", value: source, onChange: e => V(e.target.value) },
+                    React.createElement("option", { value: "" },
+                        "From active ",
+                        target === 'onnx' ? 'PyTorch' : 'ONNX'),
+                    versions.filter(v => v.model === (target === 'onnx' ? 'torch' : 'onnx')).map(v => React.createElement("option", { key: v.id, value: v.version },
+                        "From ",
+                        names[v.model],
+                        " v",
+                        v.version))),
+                React.createElement("button", { disabled: !!busy, onClick: () => task('Converting', async () => { R(null); const r = await api('convert/' + target + (source && '?source=' + source), ''); R(r); return r; }) }, "Convert and validate"),
                 result && React.createElement(React.Fragment, null,
                     React.createElement("h3", null,
                         result.status,
                         " \u00B7 ",
-                        s.models[result.keys[0]].file),
+                        names[result.keys[0]],
+                        " ",
+                        result.provenance.outputs[0] ? 'v' + result.provenance.outputs[0].version : ''),
                     result.validation && facts(result.validation))),
             page === 4 && React.createElement(React.Fragment, null,
                 React.createElement("section", null,
@@ -221,15 +373,6 @@ function App() {
                     h.python,
                     " \u00B7 ONNX Runtime ",
                     h.ort),
-                history.map(r => React.createElement("div", { key: r.id, className: "line" },
-                    r.date.slice(0, 19),
-                    " UTC \u00B7 ",
-                    r.kind,
-                    " ",
-                    r.batch || '',
-                    " \u00B7 ",
-                    r.status,
-                    " ",
-                    React.createElement("a", { href: '/api/report/' + r.id }, "\u2193 JSON"))))));
+                React.createElement(Archive, { history: history, task: task }))));
 }
 ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App, null));

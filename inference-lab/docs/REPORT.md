@@ -36,9 +36,10 @@ The initial batch-1,024 CPU run measured 2.07× lower median inference time for 
 - spectral.py, import_spectra.py and optimize_pre.py contain simulation, adaptation, training and preprocessing.
 - engines.py handles artifact checks, conversion, backend dispatch, quality gates and benchmark timing.
 - server.py provides FastAPI, serialized jobs, file checks, recovery and exports.
+- registry.py stores model versions, validations, datasets and releases. provenance.py identifies code, processing and environment, checks records and builds exports. reproduce.py runs inside an export. manage.py is the command line.
 - measure.py and image_bench.py reproduce CPU measurements.
 - frontend/ contains React TypeScript, built JavaScript, CSS, local React runtime and license.
-- models/ contains five artifacts. experiments/ holds immutable-by-convention JSON records. docs/ contains reports, profiler output, timing arrays and browser captures.
+- models/ contains five shipped artifacts. models/registry holds local versions and history, outside Git. experiments/ holds immutable-by-convention JSON records. docs/ contains reports, profiler output, timing arrays and browser captures.
 - tests/, Dockerfile, Compose files and the repository-level .github/workflows/inference-lab.yml cover verification and deployment configuration.
 
 ## Portfolio wording

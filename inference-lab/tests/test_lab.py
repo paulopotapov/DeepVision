@@ -7,17 +7,27 @@ import engines as e
 from spectral import *
 from optimize_pre import fast
 
-class Lab(unittest.TestCase):
+def damage(path):
+    """Overwrite a stored file, which is read-only to prevent exactly this."""
+    path.chmod(0o644)
+    path.write_bytes(b'bad')
+
+class Isolated(unittest.TestCase):
+    """Run in a temporary folder with the shipped models and an empty registry."""
     def setUp(self):
         old=os.getcwd()
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.addCleanup(os.chdir,old)
-        shutil.copytree('models',tmp.name+'/models')
+        shutil.copytree('models',tmp.name+'/models',ignore=shutil.ignore_patterns('registry'))
         os.chdir(tmp.name)
         os.mkdir('experiments')
+        # As at server start
+        e.registry.adopt()
         self.c=TestClient(s.app)
         self.addCleanup(self.c.close)
+
+class Lab(Isolated):
     def test_features(self):
         from import_spectra import reduce_bands
         np.testing.assert_allclose(reduce_bands(np.ones(63)),np.ones(3))
@@ -32,7 +42,10 @@ class Lab(unittest.TestCase):
         subprocess.run([sys.executable,s.__file__.replace('server.py','spectral.py')],check=True)
         x,y=simulate(44,4096)
         for k in ('torch','tree'):
-            self.assertLess(abs(e.load(k)(features(x))-y).mean(),.06)
+            made=e.registry.version(k,2)
+            self.assertEqual(made['origin'],'trained')
+            self.assertLess(abs(e.load(k,made)(features(x))-y).mean(),.06)
+            self.assertEqual(e.active(k)['version'],1)
     def test_conversion(self):
         for k in ('onnx','fused','int8'):
             r=self.c.post('/api/convert/'+k).json()
@@ -65,7 +78,8 @@ class Lab(unittest.TestCase):
             self.assertEqual(self.c.post('/api/benchmark',json=['torch']).status_code,409)
     def test_corruption(self):
         orig=e.artifact('onnx').read_bytes()
-        e.artifact('torch').write_bytes(b'bad')
+        damage(e.artifact('torch'))
+        self.assertEqual(self.c.post('/api/infer/torch').status_code,503)
         self.assertEqual(self.c.get('/api/ready').status_code,503)
         self.assertEqual(self.c.post('/api/convert/onnx').json()['status'],'failed')
         self.assertEqual(e.artifact('onnx').read_bytes(),orig)
@@ -92,17 +106,14 @@ class Lab(unittest.TestCase):
                     self.skipTest(f'{k}: NVIDIA device or provider unavailable')
                 e.benchmark(k,256)
 
-class Predictions(unittest.TestCase):
+class Predictions(Isolated):
     """Raw and post-processed outputs, using stub engines on synthetic spectra."""
     x=simulate(44,4096)[0]
     csv=b'.4,.5,.6\n.5,.6,.7\n.6,.7,.8'
-    def setUp(self):
-        self.c=TestClient(s.app)
-        self.addCleanup(self.c.close)
     def stub(self,fn):
         """Replace the tree engine, which has no equivalence gate. Keep the reference."""
         load=e.load
-        fake=lambda k,path=None:fn if k=='tree' else load(k,path)
+        fake=lambda k,version=None:fn if k=='tree' else load(k,version)
         for module in (e,s):
             p=patch.object(module,'load',fake)
             p.start()

@@ -3,6 +3,8 @@ services:
     build:
       context: .
       target: cpu
+      args:
+        BIOVISION_COMMIT: ${BIOVISION_COMMIT:-}
     ports:
       - "127.0.0.1:18741:8000"
     volumes:
