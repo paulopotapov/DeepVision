@@ -330,6 +330,29 @@ def findings(out,p):
             add('Distribution',t['auroc']>=.8,f"The detector of {t['source']} separates {t['target']} from its own test split. AUROC {t['auroc']:.3f}, flagged {t['outside']:.1%}")
     return found
 
+def retrained(a,b):
+    """Compare the results of two trainings on the same data. Returns (summary, problems).
+
+    Processors with other instruction sets round differently, so training again gives
+    slightly different networks. That hardly matters near the training data. Far from
+    them it is amplified, so there the limit is wider and the conclusions must agree.
+    """
+    limits={'within':.01,'beyond':.03}
+    worst=dict.fromkeys(limits,0.)
+    problems=[]
+    for x,y in zip(a['evaluations'],b['evaluations'],strict=True):
+        if 'mae' not in x:
+            continue
+        place='beyond' if x['outside']>.5 else 'within'
+        change=abs(x['mae']-y['mae'])
+        worst[place]=max(worst[place],change)
+        if change>limits[place]:
+            problems.append(f"{x['family']} trained on {x['source']}, evaluated on {x['target']}: MAE {x['mae']:.4f} and {y['mae']:.4f}")
+    for x,y in zip(a['findings'],b['findings']):
+        if x['topic'] in ('Accuracy','Transfer') and (x['topic'],x['supported'])!=(y['topic'],y['supported']):
+            problems.append('Another conclusion: '+x['text'])
+    return f"Largest MAE difference {worst['within']:.2g} within the training range (limit {limits['within']}) and {worst['beyond']:.2g} where most spectra are outside it (limit {limits['beyond']})",problems
+
 def differences(a,b,tolerance,at=''):
     """List the places where two results differ, ignoring the text derived from them.
 

@@ -30,10 +30,11 @@ def study(record,contents,root,tolerance,retrain):
         print(problem)
     if retrain:
         again=research.analyse(research.fit(train,external,s['protocol'],splits),train,external,s['protocol'],splits)
-        worst=max(abs(a['mae']-b['mae']) for a,b in zip(s['results']['evaluations'],again['evaluations']) if 'mae' in a)
-        # Training repeats exactly on one platform. Elsewhere rounding differs, so this is a weaker check
-        print('REPRODUCED' if worst<=.01 else 'DIFFERENT ',f'after training again. Largest MAE difference {worst:.3g}, accepted .01')
-        problems+=[worst] if worst>.01 else []
+        summary,changed=research.retrained(s['results'],again)
+        print('DIFFERENT ' if changed else 'REPRODUCED',f'after training again. {summary}')
+        for problem in changed:
+            print(problem)
+        problems+=changed
     return int(bool(problems))
 
 def main():

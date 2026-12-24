@@ -292,6 +292,13 @@ class Measures(unittest.TestCase):
         np.testing.assert_array_equal(r.noisy(x,0,1),x)
         self.assertAlmostEqual((r.noisy(x,.01,1)/x-1).std(),.01,delta=.001)
         self.assertGreater(r.noisy(x,10,1).min(),0)
+    def test_retrained(self):
+        def result(near=.1,far=.3,supported=True):
+            row=dict(family='mlp',source='a')
+            return dict(evaluations=[dict(row,target='a',outside=.05,mae=near),dict(row,target='b',outside=.9,mae=far),dict(row,target='c',outside=1.)],findings=[dict(topic='Transfer',supported=supported,text='x')])
+        self.assertEqual(r.retrained(result(),result(.105,.32))[1],[])
+        for other in (result(.12),result(far=.34),result(supported=False)):
+            self.assertEqual(len(r.retrained(result(),other)[1]),1)
     def test_differences(self):
         a=dict(mae=.1,outside=.5,l=[1,None],findings=['x'])
         self.assertEqual(r.differences(a,{**a,'findings':[]},0),[])
