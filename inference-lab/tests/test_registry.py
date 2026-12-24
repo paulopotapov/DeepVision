@@ -245,6 +245,47 @@ class Registry(Isolated):
                 self.assertEqual(p['environment']['packages']['numpy'],np.__version__)
                 self.assertIn('engines.py',p['code']['files'])
                 self.assertTrue(p['evaluations'])
+    def test_training_is_traceable_and_reproducible(self):
+        """Training starts from data alone, so its models are outputs and it uses no earlier model."""
+        r=s.experiment('training',['torch','tree'],0)
+        self.assertEqual(r['status'],'passed',r)
+        self.assertEqual(r['provenance']['models'],[])
+        self.assertEqual([v['model'] for v in r['provenance']['outputs']],['torch','tree'])
+        t=self.c.get('/api/trace/'+r['id']).json()
+        self.assertTrue(t['complete'],t['problems'])
+        exported=self.c.get('/api/export/'+r['id'])
+        self.assertEqual(exported.status_code,200,exported.text[:200])
+        zipfile.ZipFile(io.BytesIO(exported.content)).extractall('export')
+        for v in r['provenance']['outputs']:
+            suffix=Path(registry.seeds[v['model']]).suffix
+            self.assertEqual(registry.digest(Path(f"export/artifacts/{v['model']}-v{v['version']}{suffix}").read_bytes()),v['sha256'])
+        out=self.reproduce()
+        self.assertEqual(out.returncode,0,out.stdout+out.stderr)
+        self.assertEqual(out.stdout.count('REPRODUCED'),2)
+        # Integrity still applies to models that are outputs
+        damage(registry.path(r['provenance']['outputs'][1]['sha256']))
+        self.assertFalse(self.c.get('/api/trace/'+r['id']).json()['complete'])
+        self.assertEqual(self.c.get('/api/export/'+r['id']).status_code,409)
+    def test_each_kind_must_identify_what_it_used(self):
+        """A record that is consistent with its digest is still incomplete if a reference is missing."""
+        records=[self.benchmark(['tree']),self.post('convert/onnx'),self.post('registry/validate/tree/1'),s.experiment('training',['torch','tree'],0)]
+        parts={'benchmark':['models'],'conversion':['models','outputs'],'validation':['models'],'training':['outputs']}
+        for r in records:
+            self.assertTrue(provenance.trace(r)['complete'],r['kind'])
+            for part in [*parts[r['kind']],'datasets','evaluations']:
+                with self.subTest(kind=r['kind'],missing=part):
+                    edited=json.loads(json.dumps(r))
+                    edited['provenance'][part]=[]
+                    self.assertFalse(provenance.trace(provenance.seal(edited))['complete'])
+            for part in ('model','reference','dataset'):
+                with self.subTest(kind=r['kind'],undeclared=part):
+                    edited=json.loads(json.dumps(r))
+                    edited['provenance']['evaluations'][0][part]['sha256']='0'*64
+                    self.assertIn('not declared',provenance.trace(provenance.seal(edited))['problems'][0])
+        edited=json.loads(json.dumps(records[-1]))
+        edited['provenance']['evaluations'].pop()
+        self.assertIn('tree v2 was created but not evaluated',provenance.trace(provenance.seal(edited))['problems'])
+        self.assertFalse(provenance.trace(provenance.seal({**records[0],'kind':'unknown'}))['complete'])
     def test_converted_version_records_its_lineage(self):
         made=self.family()
         d=registry.version('int8',made['int8'])['detail']
@@ -286,6 +327,9 @@ class Registry(Isolated):
         self.assertEqual(r['status'],'failed')
         self.assertEqual([m['model'] for m in r['provenance']['models']],['tree','torch'])
         self.assertEqual(self.c.get('/api/export/'+r['id']).status_code,409)
+    def reproduce(self):
+        """Run an extracted export without this checkout, the registry or its working directory."""
+        return subprocess.run([sys.executable,'export/code/reproduce.py'],capture_output=True,text=True,env={k:v for k,v in os.environ.items() if k!='PYTHONPATH'})
     def test_export_reproduces_elsewhere(self):
         r=self.benchmark()
         url='/api/export/'+r['id']
@@ -293,19 +337,17 @@ class Registry(Isolated):
         self.assertEqual(data,self.c.get(url).content)
         zipfile.ZipFile(io.BytesIO(data)).extractall('export')
         self.assertEqual(json.loads(Path('export/record.json').read_text()),r)
-        # The export must not depend on this checkout, the registry or the working directory
-        run=lambda:subprocess.run([sys.executable,'export/code/reproduce.py'],capture_output=True,text=True,env={k:v for k,v in os.environ.items() if k!='PYTHONPATH'})
-        out=run()
+        out=self.reproduce()
         self.assertEqual(out.returncode,0,out.stdout+out.stderr)
         self.assertEqual(out.stdout.count('REPRODUCED'),5)
         record=json.loads(Path('export/record.json').read_text())
         record['provenance']['evaluations'][0]['metrics']['mae']+=.001
         Path('export/record.json').write_text(json.dumps(record))
-        self.assertIn('record.json: SHA-256 mismatch',run().stdout)
+        self.assertIn('record.json: SHA-256 mismatch',self.reproduce().stdout)
         manifest=json.loads(Path('export/MANIFEST.json').read_text())
         manifest['record.json']=registry.digest(Path('export/record.json').read_bytes())
         Path('export/MANIFEST.json').write_text(json.dumps(manifest))
-        out=run()
+        out=self.reproduce()
         self.assertEqual(out.returncode,1)
         self.assertEqual(out.stdout.count('DIFFERENT'),1)
 
