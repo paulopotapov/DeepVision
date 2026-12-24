@@ -122,11 +122,10 @@ def analyze(data,fmt,k):
         cube=decode(data,fmt)
         z=fast(cube.reshape(-1,3))
         run=load(k)
-        out=np.concatenate([run(z[i:i+4096]) for i in range(0,len(z),4096)]).ravel()
-        if not np.isfinite(out).all():
-            raise ValueError('Invalid predictions')
+        raw=predict(run,(z[i:i+4096] for i in range(0,len(z),4096)))
+        out=postprocess(raw,len(z)).ravel()
         elapsed=(time.perf_counter()-start)*1000
-        return dict(width=cube.shape[1],height=cube.shape[0],preview_peak=float(cube.max()),input=np.rint(cube/cube.max()*255).astype('uint8').ravel().tolist(),map=out.tolist(),mean=float(out.mean()),ms=elapsed,engine=k,source=fmt)
+        return dict(width=cube.shape[1],height=cube.shape[0],preview_peak=float(cube.max()),input=np.rint(cube/cube.max()*255).astype('uint8').ravel().tolist(),map=out.tolist(),raw=raw.ravel().tolist(),out_of_range=out_of_range(raw),mean=float(out.mean()),ms=elapsed,engine=k,source=fmt)
     except (ValueError,OSError,Image.DecompressionBombError) as e:
         raise HTTPException(422,str(e))
     except Exception:
