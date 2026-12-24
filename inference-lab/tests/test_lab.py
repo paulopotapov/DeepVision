@@ -84,8 +84,84 @@ class Lab(unittest.TestCase):
         import importlib
         importlib.reload(s)
         self.assertEqual(s.status()['history'][0]['status'],'interrupted')
-    @unittest.skipUnless(torch.cuda.is_available(),'NVIDIA required')
     def test_cuda(self):
-        for k in e.gpu:
-            if e.available(k):
+        # One result per GPU engine, so an unavailable provider is never counted as a pass.
+        for k in sorted(e.gpu):
+            with self.subTest(engine=k):
+                if not e.available(k):
+                    self.skipTest(f'{k}: NVIDIA device or provider unavailable')
                 e.benchmark(k,256)
+
+class Predictions(unittest.TestCase):
+    """Raw and post-processed outputs, using stub engines on synthetic spectra."""
+    x=simulate(44,4096)[0]
+    csv=b'.4,.5,.6\n.5,.6,.7\n.6,.7,.8'
+    def setUp(self):
+        self.c=TestClient(s.app)
+        self.addCleanup(self.c.close)
+    def stub(self,fn):
+        """Replace the tree engine, which has no equivalence gate. Keep the reference."""
+        load=e.load
+        fake=lambda k,path=None:fn if k=='tree' else load(k,path)
+        for module in (e,s):
+            p=patch.object(module,'load',fake)
+            p.start()
+            self.addCleanup(p.stop)
+    def infer(self):
+        return self.c.post('/api/infer/tree?fmt=csv',content=self.csv)
+    def rejected(self,fn,message):
+        self.stub(fn)
+        with self.assertRaisesRegex(ValueError,message):
+            e.benchmark('tree',1024,reps=1)
+        r=self.infer()
+        self.assertEqual(r.status_code,422)
+        self.assertRegex(r.json()['detail'],message)
+    def test_shape_flat(self):
+        self.rejected(lambda z:np.full(len(z),.5,'f'),'shape')
+    def test_shape_extra_column(self):
+        self.rejected(lambda z:np.full((len(z),2),.5,'f'),'shape')
+    def test_shape_missing_row(self):
+        self.rejected(lambda z:np.full((len(z)-1,1),.5,'f'),'shape')
+    def test_non_finite(self):
+        for bad in (np.nan,np.inf,-np.inf):
+            with self.subTest(value=bad):
+                def fn(z):
+                    raw=np.full((len(z),1),.5,'f')
+                    raw[-1]=bad
+                    return raw
+                self.rejected(fn,'Non-finite')
+    def test_postprocess(self):
+        raw=np.array([[-.25],[0],[.5],[1],[1.5]],'f')
+        kept=raw.copy()
+        np.testing.assert_array_equal(e.postprocess(raw,5),np.array([[0],[0],[.5],[1],[1]],'f'))
+        np.testing.assert_array_equal(raw,kept)
+        self.assertEqual(e.out_of_range(raw),2)
+    def test_out_of_range_inference(self):
+        self.stub(lambda z:np.array([[-.25],[.5],[1.5]],'f'))
+        j=self.infer().json()
+        self.assertEqual(j['raw'],[-.25,.5,1.5])
+        self.assertEqual(j['map'],[0,.5,1])
+        self.assertEqual(j['mean'],.5)
+        self.assertEqual(j['out_of_range'],2)
+    def test_out_of_range_benchmark(self):
+        self.stub(lambda z:np.full((len(z),1),1.5,'f'))
+        r=e.benchmark('tree',1024,reps=1)
+        y=simulate(44,4096)[1]
+        self.assertAlmostEqual(r['mae'],float(abs(1-y).mean()),places=6)
+        self.assertAlmostEqual(r['raw_mae'],float(abs(1.5-y).mean()),places=6)
+        self.assertEqual((r['raw_min'],r['raw_max'],r['out_of_range']),(1.5,1.5,4096))
+    def test_clipping_cannot_hide_raw_difference(self):
+        ref=np.full((4,1),1,'f')
+        q=e.compare(ref+.5,ref,ref)
+        self.assertEqual((q['mae'],q['mae_change'],q['max_delta']),(0,0,.5))
+    def test_benchmark_and_inference_agree(self):
+        """Every CPU engine: the same spectra give the same raw and clipped values."""
+        data=io.BytesIO()
+        np.savetxt(data,self.x,delimiter=',',fmt='%.9g')
+        for k in ('torch','tree','onnx','fused','int8'):
+            with self.subTest(engine=k):
+                raw=e.load(k)(fast(self.x))
+                j=self.c.post(f'/api/infer/{k}?fmt=csv',content=data.getvalue()).json()
+                np.testing.assert_array_equal(np.array(j['raw'],'f'),raw.ravel())
+                np.testing.assert_array_equal(np.array(j['map'],'f'),raw.clip(0,1).ravel())
+                self.assertEqual(j['out_of_range'],e.out_of_range(raw))

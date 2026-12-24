@@ -12,7 +12,30 @@ A local research application for comparing pixel-wise three-band oxygenation reg
 | --- | --- | --- |
 | Local Kubernetes (kind) | CPU deployment verified | Browser workflow, five inference engines, report export and persistence after pod replacement |
 | Google Cloud Run | Prepared locally, deployment deferred | Docker build, readiness, synthetic PyTorch inference and cross-origin rejection on the development Mac |
+| GitHub Actions | CPU workflow configured | Each run builds the CPU image, runs the automated tests, then smoke tests the live API with a five-engine synthetic benchmark. See the [runs](https://github.com/paulopotapov/DeepVision/actions/workflows/inference-lab.yml) for current status |
 | NVIDIA GPU | Unverified | Requires a compatible host and drivers |
+
+## Validation status
+
+| Category | Scope |
+| --- | --- |
+| Validated on CPU, synthetic data only | Five engines (PyTorch, XGBoost, ONNX, ONNX fused, ONNX INT8), conversion and its quality gates, uploads, benchmark records, prediction checks and clipping |
+| Simulated failures | GPU out-of-memory and missing CUDA (`test_gpu_failure`), interrupted jobs, corrupted checkpoint, and stub engines that return invalid shapes, non-finite or out-of-range values. These verify error handling. They are not evidence of GPU execution |
+| Skipped without hardware | `test_cuda` reports each GPU engine (CUDA FP32, CUDA FP16, ONNX CUDA, TensorRT EP) separately. A skip is not a pass |
+| Unverified | All GPU execution, accuracy and performance, the GPU container image, Cloud Run deployment, multi-user operation, accuracy on measured spectra, any clinical use |
+
+## Prediction semantics
+
+Benchmarking and inference share one `postprocess` step in `engines.py`.
+
+| Output | Definition | Where it appears |
+| --- | --- | --- |
+| Raw | Engine output as returned, one finite value per spectrum, never clipped | `raw` in the inference response. `max_delta`, `raw_mae`, `raw_rmse`, `raw_min`, `raw_max` and `out_of_range` in benchmark records |
+| Post-processed | Raw limited to [0, 1] | `map` and `mean` in the inference response, and the browser export. `mae`, `rmse` and `mae_change` in benchmark records |
+
+An output with the wrong shape or a non-finite value is rejected before clipping, so clipping cannot disguise it. `out_of_range` counts the values that clipping changed. The equivalence gate uses raw outputs. The `raw_ms` field holds timings, not predictions.
+
+Records created before this change have no `raw_*` prediction fields, and their `mae` and `rmse` describe raw outputs. Their `post_ms` timed clipping alone, whereas it now also includes the validation, so post-processing and throughput figures are not directly comparable. The shipped models produce no out-of-range values on the fixed test set, so the MAE values below are unchanged.
 
 ## Kubernetes
 
@@ -80,11 +103,11 @@ Run from the module root. The first command uses temporary model copies. Trainin
 ./launch-local.sh image_bench.py
 ```
 
-With a live server, Chrome and Playwright available to Node, run `node tests/browser.cjs`. This regenerates screenshots, converts the fused graph and creates a benchmark. CI is configured for the CPU container. It has not run remotely.
+With a live server, Chrome and Playwright available to Node, run `node tests/browser.cjs`. This regenerates screenshots, converts the fused graph and creates a benchmark. The repository-level workflow `.github/workflows/inference-lab.yml` runs the CPU container checks on pushes to main and on pull requests that touch this module. It does not run the browser workflow or any GPU engine.
 
 ## Results
 
-Apple M4, 16 GiB, macOS arm64, Python 3.12.15, PyTorch 2.7.1, ONNX Runtime 1.22.0. [Initial measured batch of 1,024](experiments/c8d7ad40dacc4f8ca4ec56f9d0bb3abd.json). Times in milliseconds. MAE in fractional units on 4,096 held-out synthetic labels.
+Recorded before the validation step was added to post-processing timing. Apple M4, 16 GiB, macOS arm64, Python 3.12.15, PyTorch 2.7.1, ONNX Runtime 1.22.0. [Initial measured batch of 1,024](experiments/c8d7ad40dacc4f8ca4ec56f9d0bb3abd.json). Times in milliseconds. MAE in fractional units on 4,096 held-out synthetic labels.
 
 | CPU engine | Median | P95 | P99 | Mean pipeline | Spectra/s | MAE |
 |---|---:|---:|---:|---:|---:|---:|

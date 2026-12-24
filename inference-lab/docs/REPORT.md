@@ -21,10 +21,10 @@ The initial batch-1,024 CPU run measured 2.07× lower median inference time for 
 | 5 | Passed on synthetic data | 4,096 held-out labels, MLP MAE .040384 |
 | 6 | Passed on CPU | ONNX, extended graph and calibrated INT8 |
 | 7 | Passed on CPU | Validation and full test comparisons |
-| 8 | Blocked | Apple M4 host without NVIDIA CUDA |
+| 8 | Blocked | Apple M4 and CI hosts without NVIDIA CUDA. GPU tests skipped, GPU failures only simulated |
 | 9 | Passed on CPU | Raw timing rows, profile and image run |
 | 10 | Passed | Live model, history, status and experiment exports |
-| 11 | Partial | Eight automated tests passed and one hardware test skipped. Chrome workflow passed. CPU container tests and Kubernetes smoke tests passed. GPU unverified |
+| 11 | Partial | The original eight automated tests passed and one hardware test skipped. Prediction regression tests were added later, and GPU engines are now skipped individually. Chrome workflow passed. CPU container tests and Kubernetes smoke tests passed. GPU unverified |
 | 12 | Verified on CPU | Local retraining and launch verified. Both Compose configs parsed. Docker API returned HTTP 500 on build. Clean Linux reproduction and GPU image remain unverified |
 | 13 | Passed | Upstream repositories accessed read-only |
 | 14 | Passed | Limitations documented in architecture and README |
@@ -39,7 +39,7 @@ The initial batch-1,024 CPU run measured 2.07× lower median inference time for 
 - measure.py and image_bench.py reproduce CPU measurements.
 - frontend/ contains React TypeScript, built JavaScript, CSS, local React runtime and license.
 - models/ contains five artifacts. experiments/ holds immutable-by-convention JSON records. docs/ contains reports, profiler output, timing arrays and browser captures.
-- tests/, Dockerfile, Compose files and .github/workflows/test.yml cover verification and deployment configuration.
+- tests/, Dockerfile, Compose files and the repository-level .github/workflows/inference-lab.yml cover verification and deployment configuration.
 
 ## Portfolio wording
 
