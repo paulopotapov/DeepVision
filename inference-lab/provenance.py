@@ -82,6 +82,27 @@ def stored(record):
     for name,sha in p['code']['files'].items():
         yield 'code/'+name,sha
 
+# What a passed record of each kind must identify. Training uses no earlier model, so its models are outputs
+required={
+    'benchmark':('models','datasets','evaluations'),
+    'validation':('models','datasets','evaluations'),
+    'conversion':('models','outputs','datasets','evaluations'),
+    'training':('outputs','datasets','evaluations')}
+
+def omissions(record):
+    """References that a passed record of this kind should contain but does not."""
+    p,kind=record['provenance'],record['kind']
+    if kind not in required:
+        return [f'Unknown kind of experiment: {kind}']
+    found=[f'The record does not identify its {part}' for part in required[kind] if not p[part]]
+    models,data=[*p['models'],*p['outputs']],p['datasets']
+    for item in p['evaluations']:
+        for part,declared in (('model',models),('reference',models),('dataset',data)):
+            if item[part] not in declared:
+                found.append(f"The {part} of the {item['engine']} evaluation is not declared in the record")
+    evaluated=[item['model'] for item in p['evaluations']]
+    return found+[f"{v['model']} v{v['version']} was created but not evaluated" for v in p['outputs'] if v not in evaluated]
+
 def trace(record):
     """Check that a record identifies its inputs, and that they are all still intact."""
     if 'provenance' not in record:
@@ -98,8 +119,8 @@ def trace(record):
                 registry.get(sha)
             except registry.IntegrityError as exc:
                 problems.append(f'{name}: {exc}')
-        if record['status']=='passed' and not (p['models'] and p['datasets'] and p['evaluations']):
-            problems.append('The record does not identify its models, data and evaluations')
+        if record['status']=='passed':
+            problems+=omissions(record)
     return dict(id=record['id'],status=record['status'],complete=not problems,problems=problems,provenance=p)
 
 readme='''BioVision Inference Lab experiment export
