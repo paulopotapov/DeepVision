@@ -122,6 +122,29 @@ class Predictions(unittest.TestCase):
         self.rejected(lambda z:np.full((len(z),2),.5,'f'),'shape')
     def test_shape_missing_row(self):
         self.rejected(lambda z:np.full((len(z)-1,1),.5,'f'),'shape')
+    def compensating(self,good):
+        """After `good` valid calls, drop one row and add it to the next batch."""
+        sizes=[]
+        def fn(z):
+            i=len(sizes)-good
+            n=len(z)+(0 if i<0 else -1 if i%2==0 else 1)
+            sizes.append((len(z),n))
+            return np.full((n,1),.5,'f')
+        self.stub(fn)
+        return sizes
+    def test_compensating_batches_inference(self):
+        sizes=self.compensating(0)
+        data=b'.4,.5,.6\n'*8192
+        r=self.c.post('/api/infer/tree?fmt=csv',content=data)
+        self.assertEqual(r.status_code,422)
+        self.assertRegex(r.json()['detail'],r'shape \(4095, 1\), expected \(4096, 1\)')
+        self.assertEqual(sizes,[(4096,4095)])
+    def test_compensating_batches_benchmark(self):
+        # One timed repetition and five warm-ups are valid, so only quality evaluation can fail.
+        sizes=self.compensating(6)
+        with self.assertRaisesRegex(ValueError,r'shape \(1023, 1\), expected \(1024, 1\)'):
+            e.benchmark('tree',1024,reps=1)
+        self.assertEqual(sizes[6:],[(1024,1023)])
     def test_non_finite(self):
         for bad in (np.nan,np.inf,-np.inf):
             with self.subTest(value=bad):

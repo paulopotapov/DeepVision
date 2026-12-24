@@ -33,7 +33,7 @@ Benchmarking and inference share one `postprocess` step in `engines.py`.
 | Raw | Engine output as returned, one finite value per spectrum, never clipped | `raw` in the inference response. `max_delta`, `raw_mae`, `raw_rmse`, `raw_min`, `raw_max` and `out_of_range` in benchmark records |
 | Post-processed | Raw limited to [0, 1] | `map` and `mean` in the inference response, and the browser export. `mae`, `rmse` and `mae_change` in benchmark records |
 
-An output with the wrong shape or a non-finite value is rejected before clipping, so clipping cannot disguise it. `out_of_range` counts the values that clipping changed. The equivalence gate uses raw outputs. The `raw_ms` field holds timings, not predictions.
+Each engine output is checked against its own input batch before batches are joined. An output with the wrong shape or a non-finite value is rejected before clipping, so neither joining nor clipping can disguise it. `out_of_range` counts the values that clipping changed. The equivalence gate uses raw outputs. The `raw_ms` field holds timings, not predictions.
 
 Records created before this change have no `raw_*` prediction fields, and their `mae` and `rmse` describe raw outputs. Their `post_ms` timed clipping alone, whereas it now also includes the validation, so post-processing and throughput figures are not directly comparable. The shipped models produce no out-of-range values on the fixed test set, so the MAE values below are unchanged.
 

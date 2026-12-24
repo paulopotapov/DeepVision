@@ -56,17 +56,28 @@ def load(k,path=None):
         raise RuntimeError('Provider mismatch')
     return lambda x:s.run(None,{'bands':x})[0]
 
+def validate(raw,n):
+    """Return a raw engine output unchanged if it holds one finite value for each of n spectra."""
+    if raw.shape!=(n,1):
+        raise ValueError(f'Invalid prediction shape {raw.shape}, expected {(n,1)}')
+    if not np.isfinite(raw).all():
+        raise ValueError('Non-finite prediction')
+    return raw
+
 def postprocess(raw,n):
     """Validate a raw engine output for n spectra, then limit it to the fraction range.
 
     Raw outputs are never modified. Validation precedes clipping because
     clipping would turn an infinite prediction into a plausible 0 or 1.
     """
-    if raw.shape!=(n,1):
-        raise ValueError(f'Invalid prediction shape {raw.shape}, expected {(n,1)}')
-    if not np.isfinite(raw).all():
-        raise ValueError('Non-finite prediction')
-    return raw.clip(0,1)
+    return validate(raw,n).clip(0,1)
+
+def predict(run,batches):
+    """Join raw outputs, checking each against its own batch.
+
+    Checking only the joined length would miss errors that cancel out across batches.
+    """
+    return np.concatenate([validate(run(z),len(z)) for z in batches])
 
 def out_of_range(raw):
     return int(((raw<0)|(raw>1)).sum())
@@ -127,7 +138,7 @@ def benchmark(k,batch,reps=50):
         if i>=5:
             rows.append([(b-a)/1e6,(c-b)/1e6,(e-c)/1e6,(e-a)/1e6])
     pre,lat,post,total=np.array(rows).T
-    raw=np.concatenate([run(features(xx)) for xx in np.split(x,len(x)//batch)])
+    raw=predict(run,(features(xx) for xx in np.split(x,len(x)//batch)))
     quality=compare(raw,ref,y)
     limit={'int8':.06,'half':.01,'cuda':.001,'ort_gpu':.001,'trt':.001}.get(k,1e-5)
     if k!='tree' and (quality['max_delta']>limit or quality['mae_change']>.003):
