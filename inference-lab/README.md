@@ -2,7 +2,7 @@
 
 A local research application for comparing pixel-wise three-band oxygenation regressors. All training and reported accuracy use synthetic spectra. No clinical validation. Do not use for diagnosis, treatment decisions, or processing patient data.
 
-[Engineering report and acceptance checklist](docs/REPORT.md) · [Architecture and audit](docs/ARCHITECTURE.md) · [Development and cleanup](docs/LOG.md) · [Model registry design](docs/BIL-003.md)
+[Engineering report and acceptance checklist](docs/REPORT.md) · [Architecture and audit](docs/ARCHITECTURE.md) · [Development and cleanup](docs/LOG.md) · [Model registry design](docs/BIL-003.md) · [Research protocol and results](docs/BIL-004.md)
 
 ![Image analysis](docs/analysis.png)
 
@@ -20,6 +20,7 @@ A local research application for comparing pixel-wise three-band oxygenation reg
 | Category | Scope |
 | --- | --- |
 | Validated on CPU, synthetic data only | Five engines (PyTorch, XGBoost, ONNX, ONNX fused, ONNX INT8), conversion and its quality gates, uploads, benchmark records, prediction checks and clipping. Model registry, promotion, rollback, traceability and export reproduction |
+| Validated on simulated spectra only | Research datasets, MCX/PMCX import, leakage checks and the study protocol. The [recorded study](docs/BIL-004.md#results) used 6,750 upstream Monte Carlo samples for training sources and 2,350 more for external evaluation |
 | Simulated failures | GPU out-of-memory and missing CUDA (`test_gpu_failure`), interrupted jobs, corrupted checkpoint, and stub engines that return invalid shapes, non-finite or out-of-range values. These verify error handling. They are not evidence of GPU execution |
 | Skipped without hardware | `test_cuda` reports each GPU engine (CUDA FP32, CUDA FP16, ONNX CUDA, TensorRT EP) separately. A skip is not a pass |
 | Unverified | All GPU execution, accuracy and performance, the GPU container image, Cloud Run deployment, multi-user operation, accuracy on measured spectra, any clinical use |
@@ -61,6 +62,27 @@ Every load verifies the SHA-256 and fails if the file was damaged. Inference res
 ```
 
 Limits: hashes reveal corruption and accidental edits, not deliberate tampering by someone who can write to the folder. There is no automatic backup, so copy `models/registry` and `experiments` together with the server stopped. The system libraries of the host are not recorded. `load_ms` and image analysis times now include the hash check, so they are not directly comparable with older records.
+
+## Research
+
+![Research page](docs/research.png)
+
+The **Research** page trains the same models on different simulations and evaluates each one on data that it has never seen. It reports error, bias, residuals, interval coverage and sensitivity, each next to a constant that uses no spectra. The [protocol and results](docs/BIL-004.md) describe the design. Main result so far: models work on the simulator that they were trained on and fail on the others, so a low synthetic error says little about real tissue.
+
+- **Datasets** are versioned by content. Importing requires a source, an authorization and a declaration that no patient data are included. The application stores these statements but cannot verify them.
+- **Splits** keep all rows of one physical sample together. A study stops if an external set shares a sample or a spectrum with a training source.
+- **Research models** are stored with their study. They never enter the model registry and cannot be promoted.
+- **Image analysis** also marks spectra that are unlike the training data of the active model. An unmarked spectrum can still be predicted wrongly.
+
+Import MCX and PMCX folders from the command line. `pmcx-run` reads a folder with `manifest.csv` and one vector per sample. `mcx-grid` reads 6 × height × width detector grids with the parameters in the file name. `band-images` reads three grayscale TIFF files by prefix.
+
+```sh
+./launch-local.sh manage.py import my-run pmcx-run /path/to/run --kind simulated \
+  --source "Where it comes from" --authorization "Why you may use it" --non-patient
+./launch-local.sh manage.py study --train synthetic-study my-run
+```
+
+`upstream.sh` repeats the recorded study from local checkouts of the two upstream repositories. Their files have no license, so they are not included here. A study export contains its datasets, so check their authorization before you share it.
 
 ## Kubernetes
 
