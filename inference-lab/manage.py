@@ -31,6 +31,8 @@ def show():
         print(f"release {r['id']}  {r['created'][:19]}  {r['action']}{source}  {' '.join(f'{m}={n}' for m,n in r['members'].items())}")
     for d in data['datasets']:
         print(f"dataset {d['name']} v{d['version']}  {d['sha256'][:12]}  {d['detail']['rows']} rows")
+    for c in data['candidates']:
+        print(f"candidate {c['name']}  {c['sha256'][:12]}  study {c['experiment'][:12]}  not deployable")
 
 adapters=('pmcx-run','mcx-grid','csv','image','band-images')
 

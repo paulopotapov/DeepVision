@@ -56,6 +56,20 @@ class Adapters(Isolated):
         np.testing.assert_allclose(a[:,3],y)
         self.assertEqual(columns,[*d.bands,'label','chb','group'])
         self.assertEqual((detail['adapter'],detail['channels'],detail['files']),('pmcx-run',3,6))
+    def test_manifest_units_and_label_origin(self):
+        x,y,c=samples(1,5)
+        run,grid=write_run('run',x,{'sto2':y,'chb':c}),write_grid('grid',x,y,c)
+        for name,made,first in (('run',d.pmcx_run(run),'run/000000.npy'),('grid',d.mcx_grid(grid),'grid/'+min(p.name for p in grid.iterdir()))):
+            with self.subTest(name=name):
+                detail=d.register(name,made,**declared)['detail']
+                self.assertEqual((detail['bands_nm'],detail['label_unit'],detail['units']),([660,730,850],'saturation fraction',{'chb':'g/L'}))
+                self.assertIn('Simulation input',detail['label_source'])
+                listing=json.loads(registry.get(detail['manifest']))
+                self.assertEqual((len(listing['rows']),listing['rows'][0]),(5,first))
+                for file,sha in listing['files'].items():
+                    self.assertEqual(registry.digest(Path(file).read_bytes()),sha)
+        made=d.pmcx_run(write_run('phantom',x,{'mua':y}))
+        self.assertEqual((made[2]['label_source'],made[2]['units']),(None,{'mua':'not stated'}))
     def test_pmcx_63_wavelengths(self):
         # A flat spectrum in each window keeps its level, but for the far tails of the weights
         a,_,detail=d.pmcx_run(write_run('run',[np.repeat([.2,.4,.6],21)],{'sto2':[.5],'chb':[1]}))
@@ -216,6 +230,16 @@ class Leakage(unittest.TestCase):
         # The check itself can fail: the training part does matter
         two.y[~hidden]=.5
         self.assertNotEqual(r.fit([one],[],p),r.fit([two],[],p))
+    def test_foreign_splits_are_refused(self):
+        p={**r.protocol,**quick}
+        one=data('one',1)
+        splits=r.check([one],[],p)
+        same={'one':d.thaw(d.freeze(**splits['one']))}
+        self.assertIs(r.assigned([one],[],p,same),same)
+        same['one']['part'][0]=(same['one']['part'][0]+1)%4
+        for bad in (same,{},{'two':splits['one']}):
+            with self.assertRaisesRegex(ValueError,'frozen'):
+                r.fit([one],[],p,bad)
     def test_calibration_never_reads_test(self):
         p={**r.protocol,**quick}
         one,two=data('one',1),data('one',1)
@@ -314,8 +338,11 @@ class Studies(Isolated):
         self.assertEqual(j['status'],'passed',j.get('error'))
         found=j['study']['results']
         self.assertEqual({(x['source'],x['target'],x['matched']) for x in found['evaluations']},{(a,t,m) for a in ('one','two') for t,m in (('one',False),('two',False),('apart',False),('two' if a=='one' else 'one',True))})
-        # Research models never enter the registry of deployable ones
+        # Every model is a candidate, but never one that a release can contain
         after=registry.overview()
+        self.assertEqual([(c['experiment'],c['name'],c['sha256']) for c in after['candidates']],[(j['id'],a['name'],a['sha256']) for a in j['provenance']['artifacts']])
+        self.assertEqual({c['detail']['dataset']['sha256'] for c in after['candidates']},{x['sha256'] for x in j['provenance']['datasets'] if x['name']!='apart'})
+        self.assertEqual(self.c.post('/api/registry/promote',json=dict(members={after['candidates'][0]['name']:1})).status_code,422)
         self.assertEqual((after['versions'],after['releases']),(before['versions'],before['releases']))
         t=self.c.get('/api/trace/'+j['id']).json()
         self.assertTrue(t['complete'],t['problems'])
@@ -323,6 +350,8 @@ class Studies(Isolated):
         shown=next(x for x in self.c.get('/api/status').json()['history'] if x['id']==j['id'])
         self.assertEqual(set(shown['study']),{'train','external'})
         zipfile.ZipFile(io.BytesIO(self.c.get('/api/export/'+j['id']).content)).extractall('export')
+        self.assertEqual({p.name for p in Path('export/splits').iterdir()},{'one.npy','two.npy'})
+        self.assertEqual(json.loads(Path('export/datasets/one-v1.manifest.json').read_text())['files'],{'one.csv':registry.digest(self.csv(1,400))})
         run=lambda *a:subprocess.run([sys.executable,'export/code/reproduce.py',*a],capture_output=True,text=True,env={k:v for k,v in os.environ.items() if k!='PYTHONPATH'})
         out=run('--retrain')
         self.assertEqual(out.returncode,0,out.stdout+out.stderr)
@@ -341,6 +370,39 @@ class Studies(Isolated):
         damage(registry.path(j['provenance']['artifacts'][0]['sha256']))
         self.assertFalse(self.c.get('/api/trace/'+j['id']).json()['complete'])
         self.assertEqual(self.c.get('/api/export/'+j['id']).status_code,409)
+    def test_splits_are_on_record_before_training(self):
+        self.load('one',self.csv(1,400))
+        with patch.object(r,'fit',side_effect=RuntimeError('stopped')) as fit:
+            j=self.study(['one'])
+        self.assertEqual((j['status'],j['error']),('failed','stopped'))
+        self.assertEqual(j['study']['protocol'],json.loads(json.dumps(r.protocol)))
+        kept=d.thaw(registry.get(j['provenance']['splits'][0]['sha256']))
+        used=fit.call_args.kwargs['splits']['one']
+        for k in ('identity','part'):
+            np.testing.assert_array_equal(kept[k],used[k])
+        self.assertEqual(list(j['provenance']['splits'][0]['parts'].values()),np.bincount(kept['part']).tolist())
+        self.assertEqual(registry.overview()['candidates'],[])
+    def test_the_identified_dataset_is_the_one_consumed(self):
+        self.load('one',self.csv(1,400))
+        self.load('one',self.csv(2,400))
+        with patch.object(r,'fit',side_effect=RuntimeError('stopped')) as fit:
+            j=self.c.post('/api/research/study',json=dict(train=[dict(name='one',version=1)])).json()
+        told=j['provenance']['datasets'][0]
+        self.assertEqual(told['version'],1)
+        used=fit.call_args.args[0][0]
+        stored=np.load(io.BytesIO(registry.get(told['sha256'])))
+        np.testing.assert_array_equal(used.x,stored[:,:3])
+        np.testing.assert_array_equal(used.y,stored[:,3])
+        damage(registry.path(told['sha256']))
+        j=self.c.post('/api/research/study',json=dict(train=[dict(name='one',version=1)])).json()
+        self.assertEqual(j['status'],'failed')
+        self.assertIn('SHA-256',j['error'])
+        self.assertNotIn('results',j['study'])
+    def test_a_missing_manifest_is_noticed(self):
+        self.load('one',self.csv(1,400))
+        self.assertEqual(registry.verify(),[])
+        registry.path(registry.dataset('one')['detail']['manifest']).unlink()
+        self.assertEqual(len(registry.verify()),1)
     def test_leakage_stops_a_study(self):
         self.load('one',self.csv(1,400))
         self.load('copy',b''.join(self.csv(1,400).splitlines(True)[:6]))

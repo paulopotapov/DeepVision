@@ -67,6 +67,20 @@ class Registry(Isolated):
             for sql in (f'DELETE FROM {table}',f'UPDATE {table} SET {column}={column}'):
                 with self.assertRaisesRegex(sqlite3.IntegrityError,'immutable'):
                     db.execute(sql)
+    def test_registry_from_before_candidates_is_extended(self):
+        registry.current()
+        before=registry.overview()
+        db=sqlite3.connect('models/registry/registry.db')
+        db.executescript('DROP TABLE candidates; PRAGMA user_version=1;')
+        db.close()
+        self.assertEqual(registry.overview(),before)
+        self.assertEqual(before['candidates'],[])
+        registry.add_candidates('x',[dict(name='a',family='tree',sha256=registry.put(b'1'))])
+        db=sqlite3.connect('models/registry/registry.db')
+        with self.assertRaisesRegex(sqlite3.IntegrityError,'immutable'):
+            db.execute('DELETE FROM candidates')
+        db.close()
+        self.assertEqual(len(registry.overview()['candidates']),1)
     def test_same_content_keeps_its_version(self):
         first=registry.add_version('tree',b'x','test',None,{})
         self.assertEqual(registry.add_version('tree',b'x','test',None,{'other':1}),first)

@@ -80,8 +80,13 @@ def stored(record):
     # Models trained inside a study. They belong to no release
     for a in p.get('artifacts',[]):
         yield 'research/'+a['name'],a['sha256']
+    for s in p.get('splits',[]):
+        yield f"splits/{s['source']}.npy",s['sha256']
+    declared=record.get('study',{}).get('datasets',{})
     for d in p['datasets']:
         yield f"datasets/{d['name']}-v{d['version']}.npy",d['sha256']
+        if declared.get(d['name'],{}).get('manifest'):
+            yield f"datasets/{d['name']}-v{d['version']}.manifest.json",declared[d['name']]['manifest']
     for name,sha in p['code']['files'].items():
         yield 'code/'+name,sha
 
@@ -113,8 +118,11 @@ before you share this file.
 record.json     Original record with models, data, processing and environment
 artifacts/      Exact model files
 research/       Models trained by a study, if this is one
+splits/         For each training source of a study, the sample identity and part
+                (0 training, 1 validation, 2 calibration, 3 test) of every row
 datasets/       Exact spectra: three reflectance columns, then the label. Study
-                tables have more columns, named in record.json
+                tables have more columns, named in record.json. Their manifests
+                give the SHA-256 of every source file
 code/           Source files that ran the experiment, with pinned requirements
 MANIFEST.json   SHA-256 of every other file
 

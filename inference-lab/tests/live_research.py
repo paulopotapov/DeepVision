@@ -24,6 +24,9 @@ assert done['status']=='passed',done.get('error')
 assert call('trace/'+done['id'])['complete']
 after=call('registry')
 assert (before['active'],before['versions'])==(after['active'],after['versions']),'A study changed the deployable models'
+mine=[c for c in after['candidates'] if c['experiment']==done['id']]
+assert [c['sha256'] for c in mine]==[a['sha256'] for a in done['provenance']['artifacts']]!=[],'A trained model was not recorded as a candidate'
+print(len(mine),'models recorded as candidates, none deployable')
 for e in done['study']['results']['evaluations']:
     print(e['family'],'trained on',e['source'],'evaluated on',e['target'],f"MAE {e['mae']:.4f}, constant {e['baseline_mae']:.4f}, coverage {e['coverage']:.1%}" if 'mae' in e else 'no labels',f"outside training range {e['outside']:.1%}")
 with open(sys.argv[2],'wb') as f:

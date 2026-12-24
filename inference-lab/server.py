@@ -235,16 +235,24 @@ def make_validation(r,p,key,source,reference,release):
     check(r,p,[v],torch_version)
 
 def make_study(r,p,train,external):
-    """Train and compare research models. They are stored with the study and never become versions."""
+    """Train and compare research models. They become candidates that no release can contain."""
     rows=[*train,*external]
     add_refs(p,'datasets',*rows)
     r['study']=dict(protocol=research.protocol,train=[d['name'] for d in train],external=[d['name'] for d in external],datasets={d['name']:d['detail'] for d in rows})
     save(r)
     data=[datasets.Data(d['name'],registry.get(d['sha256']),d['detail']['columns']) for d in rows]
     train,external=data[:len(train)],data[len(train):]
-    made=research.fit(train,external)
+    # Protocol and splits are on record before any model exists
+    splits=research.check(train,external,research.protocol)
+    p['splits']=[dict(source=n,sha256=registry.put(datasets.freeze(**s)),parts=dict(zip(datasets.parts,np.bincount(s['part'],minlength=4).tolist()))) for n,s in splits.items()]
+    save(r)
+    splits={s['source']:datasets.thaw(registry.get(s['sha256'])) for s in p['splits']}
+    made=research.fit(train,external,splits=splits)
     p['artifacts']=[dict(name=f"{source}-{family}-{i}.{'ubj' if family=='tree' else 'pt'}",source=source,family=family,sha256=registry.put(data)) for (source,family),members in made.items() for i,data in enumerate(members)]
-    r['study']['results']=research.analyse(made,train,external)
+    trained={d['name']:registry.ref(d) for d in rows}
+    registry.add_candidates(r['id'],[dict(a,dataset=trained[a['source']],split=next(s['sha256'] for s in p['splits'] if s['source']==a['source']),processing=p['processing']['sha256'],code=p['code']['sha256'],environment=p['environment']['sha256']) for a in p['artifacts']])
+    save(r)
+    r['study']['results']=research.analyse(made,train,external,splits=splits)
 
 def experiment(kind,keys,batch,source=None,reference=None,chosen=None):
     """Run one job and keep its record, whatever the outcome.

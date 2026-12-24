@@ -22,13 +22,14 @@ def study(record,contents,root,tolerance,retrain):
     models={}
     for a in p['artifacts']:
         models.setdefault((a['source'],a['family']),[]).append((root/'research'/a['name']).read_bytes())
-    found=research.analyse(models,train,external,s['protocol'])
+    splits={x['source']:datasets.thaw((root/'splits'/f"{x['source']}.npy").read_bytes()) for x in p['splits']}
+    found=research.analyse(models,train,external,s['protocol'],splits)
     problems=research.differences(s['results'],found,tolerance)
     print('REPRODUCED' if not problems else 'DIFFERENT ',f"{len(s['results']['evaluations'])} evaluations with the stored models")
     for problem in problems[:20]:
         print(problem)
     if retrain:
-        again=research.analyse(research.fit(train,external,s['protocol']),train,external,s['protocol'])
+        again=research.analyse(research.fit(train,external,s['protocol'],splits),train,external,s['protocol'],splits)
         worst=max(abs(a['mae']-b['mae']) for a,b in zip(s['results']['evaluations'],again['evaluations']) if 'mae' in a)
         # Training repeats exactly on one platform. Elsewhere rounding differs, so this is a weaker check
         print('REPRODUCED' if worst<=.01 else 'DIFFERENT ',f'after training again. Largest MAE difference {worst:.3g}, accepted .01')

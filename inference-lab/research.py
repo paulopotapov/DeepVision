@@ -113,9 +113,18 @@ def check(train,external,p):
         found[d.name]=dict(part=part,identity=i)
     return found
 
-def fit(train,external,p=protocol):
+def assigned(train,external,p,splits):
+    """The frozen splits, or new ones. Frozen ones have to match the data and the protocol."""
+    found=check(train,external,p)
+    if splits is None:
+        return found
+    if splits.keys()!=found.keys() or any(not np.array_equal(splits[n][k],found[n][k]) for n in found for k in ('part','identity')):
+        raise ValueError('The frozen splits do not belong to these data and this protocol')
+    return splits
+
+def fit(train,external,p=protocol,splits=None):
     """Train every family on every source. Returns {(source, family): [member contents]}."""
-    splits=check(train,external,p)
+    splits=assigned(train,external,p,splits)
     made={}
     for d in train:
         part=splits[d.name]['part']
@@ -227,9 +236,9 @@ def noisy(x,level,seed):
     """Independent multiplicative Gaussian noise on every band."""
     return np.maximum(x*(1+level*np.random.default_rng(seed).normal(size=x.shape)),x*1e-3)
 
-def analyse(models,train,external,p=protocol):
+def analyse(models,train,external,p=protocol,splits=None):
     """Calibrate and evaluate trained models. Returns results that contain only plain numbers and names."""
-    splits=check(train,external,p)
+    splits=assigned(train,external,p,splits)
     out=dict(sources=[],evaluations=[],detection=[],noise=[],sweeps=[],strata=[])
     for d in train:
         part,identity=splits[d.name]['part'],splits[d.name]['identity']
