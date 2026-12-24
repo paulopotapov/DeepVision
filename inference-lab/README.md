@@ -2,7 +2,7 @@
 
 A local research application for comparing pixel-wise three-band oxygenation regressors. All training and reported accuracy use synthetic spectra. No clinical validation. Do not use for diagnosis, treatment decisions, or processing patient data.
 
-[Engineering report and acceptance checklist](docs/REPORT.md) · [Architecture and audit](docs/ARCHITECTURE.md) · [Development and cleanup](docs/LOG.md) · [Model registry design](docs/BIL-003.md) · [Research protocol and results](docs/BIL-004.md)
+[Engineering report and acceptance checklist](docs/REPORT.md) · [Architecture and audit](docs/ARCHITECTURE.md) · [Development and cleanup](docs/LOG.md) · [Model registry design](docs/BIL-003.md) · [Research protocol and results](docs/BIL-004.md) · [Acceleration design and results](docs/BIL-005.md)
 
 ![Image analysis](docs/analysis.png)
 
@@ -22,7 +22,7 @@ A local research application for comparing pixel-wise three-band oxygenation reg
 | Validated on CPU, synthetic data only | Five engines (PyTorch, XGBoost, ONNX, ONNX fused, ONNX INT8), conversion and its quality gates, uploads, benchmark records, prediction checks and clipping. Model registry, promotion, rollback, traceability and export reproduction |
 | Validated on simulated spectra only | Research datasets, MCX/PMCX import, leakage checks and the study protocol. The [recorded study](docs/BIL-004.md#results) used 6,750 upstream Monte Carlo samples for training sources and 2,350 more for external evaluation |
 | Simulated failures | GPU out-of-memory and missing CUDA (`test_gpu_failure`), interrupted jobs, corrupted checkpoint, and stub engines that return invalid shapes, non-finite or out-of-range values. These verify error handling. They are not evidence of GPU execution |
-| Skipped without hardware | `test_cuda` reports each GPU engine (CUDA FP32, CUDA FP16, ONNX CUDA, TensorRT EP) separately. A skip is not a pass |
+| Skipped without hardware | `test_cuda` and `test_accelerated_engines` report each accelerated engine separately. A skip is not a pass |
 | Unverified | All GPU execution, accuracy and performance, the GPU container image, Cloud Run deployment, multi-user operation, accuracy on measured spectra, any clinical use |
 
 ## Prediction semantics
@@ -83,6 +83,23 @@ Import MCX and PMCX folders from the command line. `pmcx-run` reads a folder wit
 ```
 
 `upstream.sh` repeats the recorded study from local checkouts of the two upstream repositories. Their files have no license, so they are not included here. A study export contains its datasets, so check their authorization before you share it.
+
+## Acceleration
+
+![Acceleration page](docs/acceleration.png)
+
+The **Acceleration** page measures every engine that the computer supports: latency, throughput, cold start, memory, precision and where the time goes. Each engine runs in three separate processes. The [design and results](docs/BIL-005.md) list the gates, which were fixed before measuring.
+
+- **States.** NVIDIA and Apple engines start as *experimental*. One becomes *validated* on this computer when a measurement shows that it ran on its device and matched CPU PyTorch within its limit. Image analysis refuses experimental engines. A change of driver, package, model or engine code withdraws the state.
+- **Speed claims.** An engine is called faster only if all of its processes beat all processes of the other. Accelerated engines are compared with the fastest CPU engine as well as with PyTorch.
+- **Records** can be traced and exported like any other experiment. `reproduce.py` recomputes the quality metrics, not the timing.
+
+```sh
+./launch-local.sh manage.py accelerate
+./launch-local.sh request_profile.py
+```
+
+On an NVIDIA Linux host, start the GPU image as described under [Isolated deployment](#isolated-deployment), then run `docker compose exec lab python manage.py accelerate`. No NVIDIA result exists yet.
 
 ## Kubernetes
 

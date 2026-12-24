@@ -505,7 +505,8 @@ function Measured({ r }) {
             React.createElement("p", null,
                 "Process start loads every library and is the same work for all engines. First inference and warm P50 use ",
                 a.protocol.cold_batch.toLocaleString(),
-                " spectra. The input domain covers every ratio between the bands, far beyond the training range."),
+                " spectra. The input domain covers every ratio between the bands, far beyond the training range.",
+                ran.some(e => e.engine === 'int8' && e.domain_delta > a.limits.int8) && ' ONNX INT8 is only close to PyTorch near its training range. Do not use it for spectra marked as outside.'),
             a.engines[0].half_on_cpu && React.createElement("p", null,
                 "FP16 arithmetic changes the PyTorch output by at most ",
                 a.engines[0].half_on_cpu.metrics.max_delta.toPrecision(2),
@@ -538,7 +539,7 @@ function Acceleration({ s, busy, task, history }) {
         O(null);
         api('report/' + current).then(O).catch(() => O(null));
     } }, [current]);
-    const reason = (k, m) => m.state === 'validated' ? (m.certificate ? 'Measured ' + m.certificate.date.slice(0, 16).replace('T', ' ') + ' UTC' : 'Checked by its validation gate') : m.state === 'unavailable' ? 'Not supported by this computer' : m.certificate?.error || 'Not measured under the current conditions';
+    const reason = (k, m) => m.state === 'validated' ? (m.certificate ? 'Measured ' + m.certificate.date.slice(0, 16).replace('T', ' ') + ' UTC' : 'Reference platform, covered by the automated tests') : m.state === 'unavailable' ? 'Not supported by this computer' : m.certificate?.error || 'Not measured under the current conditions';
     return React.createElement(React.Fragment, null,
         React.createElement("section", null,
             React.createElement("h2", null, "Engines on this computer"),
@@ -561,7 +562,7 @@ function Acceleration({ s, busy, task, history }) {
         React.createElement("section", null,
             React.createElement("h2", null, h.gpu?.device || 'NVIDIA telemetry unavailable'),
             React.createElement("p", null, "Device 0 \u00B7 sampled every five seconds"),
-            React.createElement("div", { className: "facts" }, Object.entries(h.gpu || { CUDA: h.cuda, MPS: h.mps, Providers: h.providers }).map(([k, v]) => React.createElement("div", { key: k },
+            React.createElement("div", { className: "facts" }, Object.entries(h.gpu || { 'CUDA version of PyTorch': h.cuda, 'Apple MPS': h.mps, Providers: h.providers.join(', ') }).map(([k, v]) => React.createElement("div", { key: k },
                 React.createElement("small", null, k),
                 React.createElement("strong", null, String(v ?? 'Unavailable')))))),
         runs.length > 1 && React.createElement(React.Fragment, null,
