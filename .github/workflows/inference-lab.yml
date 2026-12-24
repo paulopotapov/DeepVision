@@ -41,6 +41,13 @@ jobs:
           docker compose up -d
           curl --retry 30 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:18741/api/ready
           python3 tests/live_registry.py http://127.0.0.1:18741 --after | tee -a "$RUNNER_TEMP/registry.md"
+      - name: Train, export and reproduce in a separate container
+        run: |
+          docker compose exec -T lab python spectral.py | tee "$RUNNER_TEMP/training.md"
+          python3 tests/live_training.py http://127.0.0.1:18741 "$RUNNER_TEMP/training.zip" | tee -a "$RUNNER_TEMP/training.md"
+          mkdir "$RUNNER_TEMP/training"
+          python3 -m zipfile -e "$RUNNER_TEMP/training.zip" "$RUNNER_TEMP/training"
+          docker run --rm -v "$RUNNER_TEMP/training:/export:ro" -w /export "$(docker compose images -q lab)" python code/reproduce.py | tee -a "$RUNNER_TEMP/training.md"
       - name: Reproduce the export in a separate container
         run: |
           mkdir "$RUNNER_TEMP/export"
@@ -59,7 +66,7 @@ jobs:
             cat "$RUNNER_TEMP/benchmark.md" || echo 'Not run'
             echo '## Registry'
             echo '```'
-            cat "$RUNNER_TEMP/registry.md" || echo 'Not run'
+            cat "$RUNNER_TEMP/registry.md" "$RUNNER_TEMP/training.md" || echo 'Not run'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Server log
@@ -74,4 +81,6 @@ jobs:
             ${{ runner.temp }}/benchmark.json
             ${{ runner.temp }}/benchmark.md
             ${{ runner.temp }}/registry.md
+            ${{ runner.temp }}/training.md
+            ${{ runner.temp }}/training.zip
             ${{ runner.temp }}/export.zip
