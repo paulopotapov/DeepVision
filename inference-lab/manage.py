@@ -58,6 +58,7 @@ def show_acceleration(record):
         print(f"{row['engine']:9}{ {True:'equivalent',False:'FAILED: '+str(row['error']),None:'independent model'}[row['equivalent']]}")
     for c in found['comparisons']:
         print(f"{c['engine']} at batch {c['batch']}: {c['verdict']} than {c['reference']} ({c['ratio']:.2f}x)" if c['verdict']!='no clear difference' else f"{c['engine']} at batch {c['batch']}: no clear difference from {c['reference']}")
+    print('CPU engines used one thread. The record also holds ONNX times for more threads')
     print('Measurement',record['id'])
 
 def pair(text):
