@@ -113,7 +113,7 @@ jobs:
           du -sh "$RUNNER_TEMP/290626_xgb" "$RUNNER_TEMP/MCX_XGBOOST"
       - name: Run the study and compare it with the record
         run: |
-          docker compose run --rm -T -v "$RUNNER_TEMP/290626_xgb:/one:ro" -v "$RUNNER_TEMP/MCX_XGBOOST:/two:ro" lab sh -c './upstream.sh /one /two > /tmp/study.log && grep -v supported /tmp/study.log >&2; python tests/compare_study.py docs/bil-004-study.json' | tee "$RUNNER_TEMP/upstream.md"
+          docker compose run --rm -T -v "$RUNNER_TEMP/290626_xgb:/one:ro" -v "$RUNNER_TEMP/MCX_XGBOOST:/two:ro" lab sh -c './upstream.sh /one /two > /tmp/study.log || { cat /tmp/study.log >&2; exit 1; }; python tests/compare_study.py docs/bil-004-study.json' | tee "$RUNNER_TEMP/upstream.md"
       - name: Summary
         if: always()
         run: cat "$RUNNER_TEMP/upstream.md" >> "$GITHUB_STEP_SUMMARY" || true

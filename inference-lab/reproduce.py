@@ -25,7 +25,8 @@ def study(record,contents,root,tolerance,retrain):
     found=research.analyse(models,train,external,s['protocol'])
     problems=research.differences(s['results'],found,tolerance)
     print('REPRODUCED' if not problems else 'DIFFERENT ',f"{len(s['results']['evaluations'])} evaluations with the stored models")
-    print('\n'.join(problems[:20]))
+    for problem in problems[:20]:
+        print(problem)
     if retrain:
         again=research.analyse(research.fit(train,external,s['protocol']),train,external,s['protocol'])
         worst=max(abs(a['mae']-b['mae']) for a,b in zip(s['results']['evaluations'],again['evaluations']) if 'mae' in a)
