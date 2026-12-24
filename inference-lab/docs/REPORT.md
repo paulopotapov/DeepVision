@@ -38,6 +38,7 @@ The initial batch-1,024 CPU run measured 2.07× lower median inference time for 
 - server.py provides FastAPI, serialized jobs, file checks, recovery and exports.
 - registry.py stores model versions, validations, datasets and releases. provenance.py identifies code, processing and environment, checks records and builds exports. reproduce.py runs inside an export. manage.py is the command line.
 - datasets.py imports and splits research data. research.py holds the study protocol, evaluation and the training-range detector. upstream.sh repeats the recorded study.
+- acceleration.py measures engines in isolated processes and decides which accelerated ones are validated. request_profile.py times the stages of an image request.
 - measure.py and image_bench.py reproduce CPU measurements.
 - frontend/ contains React TypeScript, built JavaScript, CSS, local React runtime and license.
 - models/ contains five shipped artifacts. models/registry holds local versions and history, outside Git. experiments/ holds immutable-by-convention JSON records. docs/ contains reports, profiler output, timing arrays and browser captures.
