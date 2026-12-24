@@ -17,6 +17,8 @@ CREATE TABLE datasets(id INTEGER PRIMARY KEY,name TEXT NOT NULL,version INTEGER 
 CREATE TABLE releases(id INTEGER PRIMARY KEY,action TEXT NOT NULL,source INTEGER REFERENCES releases(id),note TEXT NOT NULL,created TEXT NOT NULL);
 CREATE TABLE members(release_id INTEGER NOT NULL REFERENCES releases(id),version_id INTEGER NOT NULL REFERENCES versions(id),PRIMARY KEY(release_id,version_id));
 '''
+# Models trained by studies. No release can contain them, so they are not versions
+candidates='CREATE TABLE candidates(id INTEGER PRIMARY KEY,experiment TEXT NOT NULL,name TEXT NOT NULL,family TEXT NOT NULL,sha256 TEXT NOT NULL,created TEXT NOT NULL,detail TEXT NOT NULL,UNIQUE(experiment,name))'
 tables=('versions','validations','datasets','releases','members')
 
 class IntegrityError(RuntimeError):
@@ -79,6 +81,11 @@ def put(data):
 
 # Database
 
+def protect(db,*names):
+    for table in names:
+        for action in ('UPDATE','DELETE'):
+            db.execute(f"CREATE TRIGGER {table}_{action} BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT,'registry history is immutable'); END")
+
 @contextlib.contextmanager
 def transaction():
     """One write-locked transaction, shared safely with other processes."""
@@ -95,11 +102,13 @@ def transaction():
             if found==0:
                 for statement in schema.strip().splitlines():
                     db.execute(statement)
-                for table in tables:
-                    for action in ('UPDATE','DELETE'):
-                        db.execute(f"CREATE TRIGGER {table}_{action} BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT,'registry history is immutable'); END")
-                db.execute('PRAGMA user_version=1')
-            elif found!=1:
+                protect(db,*tables)
+            if found<2:
+                # Registries from before BIL-004 gain a table. Their rows are not touched
+                db.execute(candidates)
+                protect(db,'candidates')
+                db.execute('PRAGMA user_version=2')
+            elif found!=2:
                 raise RuntimeError(f'Registry schema {found} needs a newer application')
             yield db
         except BaseException:
@@ -182,9 +191,25 @@ def add_version(model,data,origin,experiment,detail):
     with transaction() as db:
         return insert(db,'versions','model',model,data,origin=origin,experiment=experiment,detail=dump(detail))
 
+def dataset(name,number=None):
+    """A dataset version, by default the latest."""
+    with transaction() as db:
+        found=db.execute('SELECT * FROM datasets WHERE name=? AND version=COALESCE(?,version) ORDER BY version DESC LIMIT 1',(name,number)).fetchone()
+        if not found:
+            raise NotFound(f'Unknown dataset {name}'+(f' v{number}' if number else ''))
+        return row(found)
+
 def add_dataset(name,data,detail):
     with transaction() as db:
         return insert(db,'datasets','name',name,data,detail=dump(detail))
+
+def add_candidates(experiment,models):
+    """Record the models of a study. Each needs a name, a family and the SHA-256 of its stored contents."""
+    with transaction() as db:
+        for m in models:
+            get(m['sha256'])
+            detail={k:v for k,v in m.items() if k not in ('name','family','sha256')}
+            db.execute('INSERT INTO candidates(experiment,name,family,sha256,created,detail) VALUES(?,?,?,?,?,?)',(experiment,m['name'],m['family'],m['sha256'],now(),dump(detail)))
 
 def add_validation(target,reference,preprocessing,passed,experiment,detail):
     with transaction() as db:
@@ -261,14 +286,16 @@ def overview():
             active=active and active['id'],
             versions=[{**row(v),'validations':checks.get(v['id'],[])} for v in db.execute('SELECT * FROM versions ORDER BY model,version')],
             releases=[{**dict(r),'members':{m:v['version'] for m,v in members(db,r['id']).items()}} for r in db.execute('SELECT * FROM releases ORDER BY id DESC').fetchall()],
-            datasets=[row(d) for d in db.execute('SELECT * FROM datasets ORDER BY name,version')])
+            datasets=[row(d) for d in db.execute('SELECT * FROM datasets ORDER BY name,version')],
+            candidates=[row(c) for c in db.execute('SELECT * FROM candidates ORDER BY id')])
 
 def verify():
     """Re-hash every stored object. Returns a list of problems, empty if none."""
     with transaction() as db:
         problems=[r[0] for r in db.execute('PRAGMA integrity_check') if r[0]!='ok']
         problems+=[f'Broken reference in {r[0]}' for r in db.execute('PRAGMA foreign_key_check')]
-        known={r[0] for t in ('versions','datasets') for r in db.execute(f'SELECT sha256 FROM {t}')}
+        known={r[0] for t in ('versions','datasets','candidates') for r in db.execute(f'SELECT sha256 FROM {t}')}
+        known|={m for r in db.execute('SELECT detail FROM datasets') if (m:=json.loads(r[0]).get('manifest'))}
     stored={p.name for p in (root()/'objects').glob('*') if p.suffix!='.tmp'}
     for sha in sorted(known|stored):
         try:

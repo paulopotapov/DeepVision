@@ -1,6 +1,6 @@
 """Check an extracted experiment export and recompute its quality metrics.
 
-Usage: python code/reproduce.py [--tolerance T]
+Usage: python code/reproduce.py [--tolerance T] [--retrain]
 Exit status: 0 reproduced, 1 different or damaged, 2 some engine could not run here.
 """
 import argparse,hashlib,io,json,sys
@@ -13,10 +13,36 @@ def damaged(root):
     problems=[f'{name}: missing' for name in manifest.keys()-present]+[f'{name}: not in the manifest' for name in present-manifest.keys()]
     return sorted(problems+[f'{name}: SHA-256 mismatch' for name in manifest.keys()&present if hashlib.sha256((root/name).read_bytes()).hexdigest()!=manifest[name]])
 
+def study(record,contents,root,tolerance,retrain):
+    """Evaluate the stored models of a study again, and optionally train them again first."""
+    import datasets,research
+    s,p=record['study'],record['provenance']
+    shas={d['name']:d['sha256'] for d in p['datasets']}
+    train,external=([datasets.Data(n,contents[shas[n]],s['datasets'][n]['columns']) for n in s[role]] for role in ('train','external'))
+    models={}
+    for a in p['artifacts']:
+        models.setdefault((a['source'],a['family']),[]).append((root/'research'/a['name']).read_bytes())
+    splits={x['source']:datasets.thaw((root/'splits'/f"{x['source']}.npy").read_bytes()) for x in p['splits']}
+    found=research.analyse(models,train,external,s['protocol'],splits)
+    problems=research.differences(s['results'],found,tolerance)
+    print('REPRODUCED' if not problems else 'DIFFERENT ',f"{len(s['results']['evaluations'])} evaluations with the stored models")
+    for problem in problems[:20]:
+        print(problem)
+    if retrain:
+        again=research.analyse(research.fit(train,external,s['protocol'],splits),train,external,s['protocol'],splits)
+        summary,changed=research.retrained(s['results'],again)
+        print('DIFFERENT ' if changed else 'REPRODUCED',f'after training again. {summary}')
+        for problem in changed:
+            print(problem)
+        problems+=changed
+    return int(bool(problems))
+
 def main():
     args=argparse.ArgumentParser(description='Recompute the quality metrics of an exported experiment.')
     args.add_argument('--tolerance',type=float,default=1e-6,help='largest accepted absolute difference (default: 1e-6)')
-    tolerance=args.parse_args().tolerance
+    args.add_argument('--retrain',action='store_true',help='for a study, also train its models again')
+    options=args.parse_args()
+    tolerance=options.tolerance
     root=Path(__file__).resolve().parent.parent
     problems=damaged(root)
     if problems:
@@ -31,7 +57,9 @@ def main():
     here,there=provenance.packages()['packages'],p['environment']['packages']
     changed=[f'{n} {there[n]} -> {here.get(n)}' for n in there if here.get(n)!=there[n]]
     print('Package differences:',', '.join(changed) or 'none')
-    contents={hashlib.sha256(f.read_bytes()).hexdigest():f.read_bytes() for d in ('artifacts','datasets') for f in (root/d).iterdir()}
+    contents={hashlib.sha256(f.read_bytes()).hexdigest():f.read_bytes() for d in ('artifacts','datasets') if (root/d).is_dir() for f in (root/d).iterdir()}
+    if 'study' in record:
+        return study(record,contents,root,tolerance,options.retrain)
     result=0
     for item in p['evaluations']:
         label=f"{item['engine']} v{item['model']['version']} on {item['dataset']['name']} v{item['dataset']['version']}"

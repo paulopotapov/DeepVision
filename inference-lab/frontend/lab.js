@@ -1,6 +1,6 @@
 const { useState: S, useEffect: E } = React;
 const names = { torch: 'PyTorch FP32', tree: 'XGBoost', onnx: 'ONNX FP32', fused: 'ONNX fused', int8: 'ONNX INT8', cuda: 'CUDA FP32', half: 'CUDA FP16', ort_gpu: 'ONNX CUDA', trt: 'TensorRT EP' };
-const pages = ['Overview', 'Image analysis', 'Model registry', 'Optimization lab', 'Benchmarks', 'GPU monitor', 'Reports'];
+const pages = ['Overview', 'Image analysis', 'Model registry', 'Optimization lab', 'Benchmarks', 'GPU monitor', 'Reports', 'Research'];
 async function api(url, body) {
     const r = await fetch('/api/' + url, body === undefined ? {} : { method: 'POST', body, headers: typeof body === 'string' ? { 'Content-Type': 'application/json' } : {} });
     const j = await r.json();
@@ -8,20 +8,20 @@ async function api(url, body) {
         throw Error(JSON.stringify(j.detail));
     return j;
 }
-function MapView({ data, input }) {
+function MapView({ data, input, outside = false }) {
     const ref = React.useRef(null);
     E(() => {
         const c = ref.current, ctx = c.getContext('2d'), im = ctx.createImageData(c.width, c.height);
         data.map.forEach((v, i) => {
-            const rgb = input ? data.input.slice(i * 3, i * 3 + 3) : [20 + 220 * v ** 3, 32 + 220 * v, 85 + 95 * Math.sin(5 * v)];
+            const rgb = outside ? (data.outside[i] ? [244, 114, 48] : [222, 230, 236]) : input ? data.input.slice(i * 3, i * 3 + 3) : [20 + 220 * v ** 3, 32 + 220 * v, 85 + 95 * Math.sin(5 * v)];
             im.data.set([...rgb, 255], 4 * i);
         });
         ctx.putImageData(im, 0, 0);
     }, [data]);
     return React.createElement("div", null,
-        React.createElement("h3", null, input ? 'Band composite' : 'Predicted fraction'),
+        React.createElement("h3", null, outside ? 'Outside training range' : input ? 'Band composite' : 'Predicted fraction'),
         React.createElement("canvas", { width: data.width, height: data.height, ref: ref }),
-        input ? '660 / 730 / 850 nm · scaled to input maximum' : React.createElement("div", { className: "scale" },
+        outside ? 'Orange spectra are unlike the training data' : input ? '660 / 730 / 850 nm · scaled to input maximum' : React.createElement("div", { className: "scale" },
             "0 ",
             React.createElement("span", null, "1")));
 }
@@ -168,8 +168,8 @@ function Registry({ busy, task, runs }) {
                     x.version),
                 " ",
                 x.detail.rows.toLocaleString(),
-                " spectra \u00B7 seed ",
-                x.detail.seed,
+                " spectra \u00B7 ",
+                x.detail.seed !== undefined ? 'seed ' + x.detail.seed : x.detail.adapter,
                 " ",
                 React.createElement("code", { title: x.sha256 }, x.sha256.slice(0, 12)))) : React.createElement("p", null, "Datasets are registered by the first experiment that uses them.")),
         React.createElement("section", null,
@@ -197,12 +197,12 @@ function Archive({ history, task }) {
             React.createElement("b", null, open.complete ? 'Models, data, processing and environment identified. Stored files intact.' : 'Not fully traceable'),
             open.problems.map(x => React.createElement("p", { key: x }, x)),
             open.provenance?.code && React.createElement("dl", null,
-                [['Models used', open.provenance.models], ['Models created', open.provenance.outputs], ['Data', open.provenance.datasets]].filter(([, l]) => l.length).map(([t, l]) => React.createElement(React.Fragment, { key: t },
+                [['Models used', open.provenance.models], ['Models created', [...open.provenance.outputs, ...(open.provenance.artifacts || []).map(a => ({ name: a.name, sha256: a.sha256 }))]], ['Data', open.provenance.datasets]].filter(([, l]) => l.length).map(([t, l]) => React.createElement(React.Fragment, { key: t },
                     React.createElement("dt", null, t),
-                    React.createElement("dd", null, l.map(x => React.createElement("div", { key: (x.model || x.name) + x.version },
+                    React.createElement("dd", null, l.map(x => React.createElement("div", { key: (x.model || x.name) + (x.version || '') },
                         x.model || x.name,
-                        " v",
-                        x.version,
+                        " ",
+                        x.version ? 'v' + x.version : '',
                         " ",
                         React.createElement("code", null, x.sha256)))))),
                 React.createElement("dt", null, "Processing"),
@@ -229,6 +229,207 @@ function Archive({ history, task }) {
                         open.provenance.environment.unpinned.join(', ')),
                     " ",
                     React.createElement("code", null, open.provenance.environment.sha256)))))));
+}
+const ink = ['#257de0', '#f47230', '#00b894', '#6a4ce2'];
+const families = { tree: 'XGBoost', mlp: 'MLP' };
+const pct = v => (100 * v).toFixed(1) + '%';
+function Lines({ title, x, series, format, band, unit }) {
+    // One measure against a tested setting. Settings are evenly spaced, since they are not on one scale
+    const [at, A] = S(null), W = 720, H = 230, l = 52, b = 34, w = W - l - 12, h = H - b - 12;
+    const top = Math.max(...series.flatMap(s => s.y)) * 1.08 || 1, px = i => l + w * i / (x.length - 1), py = v => 12 + h * (1 - v / top);
+    const inside = band ? x.map((v, i) => v >= band[0] - 1e-3 && v <= band[1] + 1e-3 ? i : -1).filter(i => i >= 0) : [];
+    return React.createElement("figure", null,
+        React.createElement("figcaption", null, title),
+        React.createElement("svg", { viewBox: '0 0 ' + W + ' ' + H, width: "100%", role: "img", "aria-label": title, onMouseLeave: () => A(null), onMouseMove: e => { const r = e.currentTarget.getBoundingClientRect(); A(Math.max(0, Math.min(x.length - 1, Math.round(((e.clientX - r.left) * W / r.width - l) / w * (x.length - 1))))); } },
+            inside.length > 0 && React.createElement("rect", { x: px(inside[0]) - 6, y: "12", width: px(inside[inside.length - 1]) - px(inside[0]) + 12, height: h, fill: "#eef3f7" }),
+            [0, .5, 1].map(t => React.createElement("g", { key: t },
+                React.createElement("path", { stroke: "#dae1e9", d: 'M' + l + ' ' + py(top * t) + 'h' + w }),
+                React.createElement("text", { x: "4", y: py(top * t) + 4 }, (top * t).toFixed(3)))),
+            x.map((v, i) => React.createElement("text", { key: i, x: px(i), y: H - 12, textAnchor: "middle" }, format(v))),
+            at !== null && React.createElement("path", { stroke: "#8aa0b0", d: 'M' + px(at) + ' 12v' + h }),
+            series.map(s => React.createElement("g", { key: s.name },
+                React.createElement("path", { d: s.y.map((v, i) => (i ? 'L' : 'M') + px(i) + ' ' + py(v)).join(''), fill: "none", stroke: s.colour, strokeWidth: "2" }),
+                s.y.map((v, i) => React.createElement("circle", { key: i, cx: px(i), cy: py(v), r: "4.5", fill: s.colour, stroke: "white", strokeWidth: "1.5" }))))),
+        React.createElement("div", { className: "legend" },
+            series.map(s => React.createElement("label", { key: s.name },
+                React.createElement("i", { style: { background: s.colour } }),
+                s.name,
+                at !== null && React.createElement("b", null,
+                    " ",
+                    s.y[at].toFixed(4)))),
+            React.createElement("small", null, at !== null ? unit + ' ' + format(x[at]) : band ? 'Shaded: trained range' : 'Mean absolute error')));
+}
+function Residuals({ e, colour }) {
+    const [at, A] = S(null), n = e.histogram, top = Math.max(...n), W = 720, H = 190, w = W / 40;
+    return React.createElement("figure", null,
+        React.createElement("figcaption", null,
+            "Residuals \u00B7 prediction minus label \u00B7 ",
+            e.source,
+            " on ",
+            e.target),
+        React.createElement("svg", { viewBox: '0 0 ' + W + ' ' + H, width: "100%", role: "img", "aria-label": "Residual histogram", onMouseLeave: () => A(null) },
+            n.map((v, i) => React.createElement("g", { key: i, onMouseEnter: () => A(i) },
+                React.createElement("rect", { x: i * w, y: "0", width: w, height: "160", fill: "transparent" }),
+                React.createElement("rect", { x: i * w + 1, y: 160 - 150 * v / top, width: w - 2, height: 150 * v / top, rx: "2", fill: colour }))),
+            React.createElement("path", { stroke: "#8aa0b0", d: 'M0 160h' + W }),
+            React.createElement("path", { stroke: "#142c41", strokeDasharray: "4 4", d: 'M' + W / 2 + ' 4v156' }),
+            [-1, -.5, 0, .5, 1].map(v => React.createElement("text", { key: v, x: W * (v + 1) / 2, y: "180", textAnchor: v === -1 ? 'start' : v === 1 ? 'end' : 'middle' }, v))),
+        React.createElement("div", { className: "legend" },
+            React.createElement("small", null, at === null ? 'Bias ' + e.bias.toFixed(4) + ' · standard deviation ' + e.residual_sd.toFixed(4) + ' · middle 90% from ' + e.residual_quantiles.p05.toFixed(3) + ' to ' + e.residual_quantiles.p95.toFixed(3) : n[at] + ' of ' + e.n + ' spectra between ' + (at * .05 - 1).toFixed(2) + ' and ' + (at * .05 - .95).toFixed(2))));
+}
+function StudyView({ r }) {
+    const [family, F] = S('tree'), [matched, M] = S(false), [pick, K] = S('');
+    const s = r.study.results, sources = s.sources.map(x => x.name), colour = n => ink[sources.indexOf(n)];
+    const rows = s.evaluations.filter(e => e.family === family);
+    const targets = [...sources, ...r.study.external], cell = (a, t) => rows.find(e => e.source === a && e.target === t && e.matched === (matched && a !== t && sources.includes(t)));
+    const [a, t] = pick ? pick.split('|') : [sources[0], sources[0]], chosen = cell(a, t);
+    const topics = [...new Set(s.findings.map(f => f.topic))];
+    const parameters = [...new Set(s.sweeps.map(w => w.parameter))];
+    return React.createElement(React.Fragment, null,
+        React.createElement("section", null,
+            React.createElement("small", null,
+                "STUDY ",
+                r.id.slice(0, 8),
+                " \u00B7 ",
+                r.date.slice(0, 16).replace('T', ' '),
+                " UTC"),
+            React.createElement("h2", null, "Error by training source and evaluation set"),
+            React.createElement("select", { "aria-label": "Model family", value: family, onChange: e => F(e.target.value) }, Object.entries(families).map(([k, v]) => React.createElement("option", { key: k, value: k }, v))),
+            React.createElement("label", null,
+                React.createElement("input", { type: "checkbox", checked: matched, onChange: () => M(!matched) }),
+                "Match mean band intensities between sources"),
+            React.createElement("div", { className: "scroll" },
+                React.createElement("table", { className: "matrix" },
+                    React.createElement("thead", null,
+                        React.createElement("tr", null,
+                            React.createElement("th", null, "Trained on"),
+                            targets.map(t => React.createElement("th", { key: t },
+                                t,
+                                React.createElement("br", null),
+                                sources.includes(t) ? 'test split' : 'external')))),
+                    React.createElement("tbody", null, sources.map(a => React.createElement("tr", { key: a },
+                        React.createElement("td", null, a),
+                        targets.map(t => { const e = cell(a, t); return React.createElement("td", { key: t },
+                            React.createElement("button", { className: 'cell' + (a + '|' + t === (pick || sources[0] + '|' + sources[0]) ? ' chosen' : ''), "aria-label": a + ' on ' + t, onClick: () => K(a + '|' + t) },
+                                e.mae === undefined ? 'No labels' : React.createElement(React.Fragment, null,
+                                    React.createElement("b", null, e.mae.toFixed(4)),
+                                    React.createElement("span", null, e.gain_ci[0] > 0 ? '▲ better than constant' : e.gain_ci[1] < 0 ? '▼ worse than constant' : '= no better than constant')),
+                                React.createElement("span", null,
+                                    pct(e.outside),
+                                    " outside range"))); })))))),
+            React.createElement("p", null, "Mean absolute error of the saturation fraction. The constant is the median training label. Outside range is the share of spectra unlike the training data. Select a cell for details."),
+            chosen && React.createElement(React.Fragment, null,
+                React.createElement("h3", null,
+                    a,
+                    " on ",
+                    t,
+                    chosen.matched ? ', matched bands' : ''),
+                React.createElement("div", { className: "facts" }, Object.entries(chosen.mae === undefined ? { Spectra: chosen.n, 'Outside range': pct(chosen.outside) } : { MAE: chosen.mae.toFixed(4) + ' (' + chosen.mae_ci.map(v => v.toFixed(4)).join('–') + ')', RMSE: chosen.rmse.toFixed(4), Bias: chosen.bias.toFixed(4) + ' (' + chosen.bias_ci.map(v => v.toFixed(4)).join(' to ') + ')', 'R²': chosen.r2 === null ? '—' : chosen.r2.toFixed(3), 'Constant MAE': chosen.baseline_mae.toFixed(4), ['Coverage, target ' + pct(r.study.protocol.interval)]: pct(chosen.coverage), 'Interval width': chosen.width.toFixed(3), Spectra: chosen.n }).map(([k, v]) => React.createElement("div", { key: k },
+                    React.createElement("small", null, k),
+                    React.createElement("strong", null, v)))),
+                chosen.mae !== undefined && React.createElement(Residuals, { e: chosen, colour: colour(a) }))),
+        React.createElement("section", null,
+            React.createElement("h2", null, "Sensitivity"),
+            React.createElement(Lines, { title: "Error against band noise, on each source's own test split", unit: "Noise", x: s.noise[0].levels, format: v => (100 * v).toFixed(1).replace('.0', '') + '%', series: s.noise.filter(n => n.family === family).map(n => ({ name: n.source, colour: colour(n.source), y: n.results.map(q => q.mae) })) }),
+            parameters.map(p => { const w = s.sweeps.find(q => q.parameter === p && q.family === family); return React.createElement(Lines, { key: p, title: 'Error against ' + { depth: 'optical depth', power: 'scattering slope', absorption: 'absorption scale' }[p] + ' · analytic simulator', unit: p, x: w.values, format: v => String(v), band: w.trained, series: [{ name: w.source, colour: colour(w.source), y: w.results.map(q => q.mae) }] }); }),
+            React.createElement("details", null,
+                React.createElement("summary", null, "Error by quartile of each recorded parameter"),
+                React.createElement("div", { className: "scroll" },
+                    React.createElement("table", null,
+                        React.createElement("thead", null,
+                            React.createElement("tr", null, ['Source', 'Parameter', 'Q1', 'Q2', 'Q3', 'Q4', 'Rank correlation', 'p'].map(h => React.createElement("th", { key: h }, h)))),
+                        React.createElement("tbody", null, s.strata.filter(q => q.family === family).map(q => React.createElement("tr", { key: q.source + q.parameter },
+                            React.createElement("td", null, q.source),
+                            React.createElement("td", null, q.parameter),
+                            q.mae.map((v, i) => React.createElement("td", { key: i }, v.toFixed(4))),
+                            React.createElement("td", null, q.rank === null ? '—' : q.rank.toFixed(3)),
+                            React.createElement("td", null, q.p === null ? '—' : q.p < .0001 ? '<0.0001' : q.p.toFixed(4))))))))),
+        React.createElement("section", null,
+            React.createElement("h2", null, "Conclusions"),
+            React.createElement("p", null,
+                "Derived from the numbers above by fixed rules. \"Not supported\" means that the data do not show it. They apply to simulated spectra only and say nothing about patients. ",
+                r.provenance.artifacts.length,
+                " models of this study are recorded as candidates, and no release can contain them."),
+            topics.map(x => { const l = s.findings.filter(f => f.topic === x); return React.createElement("details", { key: x },
+                React.createElement("summary", null,
+                    x,
+                    " \u00B7 ",
+                    l.filter(f => f.supported).length,
+                    " of ",
+                    l.length,
+                    " supported"),
+                l.map((f, i) => React.createElement("p", { key: i },
+                    React.createElement("b", { className: f.supported ? 'live' : 'no' }, f.supported ? '✓ Supported' : '✕ Not supported'),
+                    " ",
+                    f.text))); }),
+            React.createElement("div", { className: "links" },
+                React.createElement("a", { href: '/api/report/' + r.id }, "\u2193 JSON"),
+                React.createElement("a", { href: '/api/export/' + r.id, download: true }, "\u2193 Reproducible export")),
+            React.createElement("p", null, "The export contains the datasets. Check their authorization before you share it.")));
+}
+function Research({ busy, task, history }) {
+    const [d, D] = S(null), [role, R] = S({}), [id, I] = S(''), [open, O] = S(null), [file, H] = S(null), [f, F] = S({ name: '', kind: 'simulated', source: '', authorization: '', non_patient: false });
+    const refresh = () => api('research').then(D);
+    E(() => { task('Loading research', refresh); }, []);
+    const studies = history.filter(r => r.kind === 'study' && r.status === 'passed').sort((a, b) => b.date.localeCompare(a.date)), current = id || studies[0]?.id;
+    E(() => { if (current && open?.id !== current) {
+        O(null);
+        api('report/' + current).then(O).catch(() => O(null));
+    } }, [current]);
+    if (!d)
+        return React.createElement("p", null, "Loading research\u2026");
+    const latest = [...new Map(d.datasets.map(x => [x.name, x])).values()];
+    const rows = latest.some(x => x.name === d.generated) ? latest : [{ name: d.generated, detail: { kind: 'simulated', labeled: true, source: 'Generated by the first study' } }, ...latest];
+    const names = v => rows.filter(x => role[x.name] === v).map(x => ({ name: x.name }));
+    const set = (k, v) => F({ ...f, [k]: v });
+    return React.createElement(React.Fragment, null,
+        React.createElement("section", null,
+            React.createElement("h2", null, "Research datasets"),
+            React.createElement("p", null, "Training sources are split by physical sample into training, validation, calibration and test. External sets are only evaluated. A study stops if they share a sample or a spectrum."),
+            React.createElement("div", { className: "scroll" },
+                React.createElement("table", null,
+                    React.createElement("thead", null,
+                        React.createElement("tr", null, ['Use in study', 'Dataset', 'Kind', 'Spectra', 'Samples', 'Labels', 'Source'].map(h => React.createElement("th", { key: h }, h)))),
+                    React.createElement("tbody", null, rows.map(x => React.createElement("tr", { key: x.name },
+                        React.createElement("td", null,
+                            React.createElement("select", { "aria-label": 'Use ' + x.name, value: role[x.name] || '', onChange: e => R({ ...role, [x.name]: e.target.value }) },
+                                React.createElement("option", { value: "" }, "Not used"),
+                                x.detail.labeled && React.createElement("option", { value: "train" }, "Training source"),
+                                React.createElement("option", { value: "external" }, "External set"))),
+                        React.createElement("td", null,
+                            x.name,
+                            " ",
+                            x.version ? 'v' + x.version : ''),
+                        React.createElement("td", null, x.detail.kind),
+                        React.createElement("td", null, x.detail.rows?.toLocaleString() ?? '—'),
+                        React.createElement("td", null, x.detail.samples?.toLocaleString() ?? '—'),
+                        React.createElement("td", null, x.detail.labeled ? 'Saturation' : 'None'),
+                        React.createElement("td", { className: "wrap", title: x.detail.authorization }, x.detail.source)))))),
+            React.createElement("button", { disabled: !!busy || !names('train').length || names('train').length > 4 || names('external').length > 8, onClick: () => task('Running study', async () => { const r = await api('research/study', JSON.stringify({ train: names('train'), external: names('external') })); await refresh(); if (r.status === 'passed') {
+                    O(null);
+                    I(r.id);
+                } return r; }) }, "Run study"),
+            React.createElement("p", null, "Trains ten models per source on this computer. Up to four training sources and eight external sets.")),
+        React.createElement("section", null,
+            React.createElement("h2", null, "Import spectra"),
+            React.createElement("p", null, "CSV with the header r660, r730, r850 and optional sto2, group and numeric parameters, or an RGB PNG or TIFF that holds the three bands. Give repeated measurements of one sample the same group. 4 MiB maximum. MCX and PMCX folders are imported from the command line, as the README explains."),
+            React.createElement("input", { type: "file", "aria-label": "Spectra file", accept: ".csv,.png,.tif,.tiff", onChange: e => H(e.target.files[0]) }),
+            React.createElement("div", { className: "form" },
+                React.createElement("input", { type: "text", "aria-label": "Dataset name", placeholder: "Name, for example phantom-a", value: f.name, onChange: e => set('name', e.target.value) }),
+                React.createElement("select", { "aria-label": "Kind of data", value: f.kind, onChange: e => set('kind', e.target.value) }, ['simulated', 'phantom', 'measured'].map(k => React.createElement("option", { key: k }, k))),
+                React.createElement("input", { type: "text", "aria-label": "Source", placeholder: "Source of the data", value: f.source, onChange: e => set('source', e.target.value) }),
+                React.createElement("input", { type: "text", "aria-label": "Authorization", placeholder: "Why you may use them", value: f.authorization, onChange: e => set('authorization', e.target.value) })),
+            React.createElement("label", null,
+                React.createElement("input", { type: "checkbox", checked: f.non_patient, onChange: e => set('non_patient', e.target.checked) }),
+                "These data contain no patient data"),
+            React.createElement("button", { disabled: !!busy || !file || !f.name || !f.source || !f.authorization || !f.non_patient, onClick: () => task('Importing', async () => { await api('research/import?' + new URLSearchParams({ ...f, non_patient: String(f.non_patient), fmt: /\.csv$/i.test(file.name) ? 'csv' : 'image' }), file); await refresh(); }) }, "Import")),
+        studies.length > 0 && React.createElement(React.Fragment, null,
+            "Study ",
+            React.createElement("select", { "aria-label": "Study", value: current, onChange: e => I(e.target.value) }, studies.map(r => React.createElement("option", { key: r.id, value: r.id },
+                r.date.slice(0, 16).replace('T', ' '),
+                " UTC \u00B7 ",
+                r.study.train.join(', '))))),
+        open && open.id === current ? React.createElement(StudyView, { key: open.id, r: open }) : current && React.createElement("p", null, "Loading study\u2026"));
 }
 function App() {
     const [page, P] = S(0), [s, U] = S(null), [busy, B] = S(''), [err, F] = S(''), [model, M] = S('torch'), [file, H] = S(null), [out, O] = S(null), [batch, A] = S(1024), [keys, K] = S(['torch', 'tree', 'onnx', 'fused', 'int8']), [target, T] = S('fused'), [result, R] = S(null), [id, I] = S(''), [source, V] = S(''), [versions, W] = S([]);
@@ -309,10 +510,12 @@ function App() {
                         " ms including load"),
                     React.createElement("div", { className: "maps" },
                         React.createElement(MapView, { data: out, input: true }),
-                        React.createElement(MapView, { data: out, input: false })),
+                        React.createElement(MapView, { data: out, input: false }),
+                        out.outside && React.createElement(MapView, { data: out, outside: true })),
+                    React.createElement("p", null, out.training_range.known ? (100 * out.training_range.share).toFixed(1) + '% of the spectra are outside the range of ' + out.training_range.training + ', where about ' + Math.round(100 - 100 * out.training_range.quantile) + '% is expected. Predictions there are not supported by the training data. A spectrum inside the range can still be predicted wrongly.' : out.training_range.reason),
                     React.createElement("a", { download: "prediction.json", href: 'data:application/json,' + encodeURIComponent(JSON.stringify(out.map)) }, "\u2193 Predictions"),
                     " ",
-                    React.createElement("a", { download: "prediction-with-provenance.json", href: 'data:application/json,' + encodeURIComponent(JSON.stringify({ map: out.map, raw: out.raw, width: out.width, height: out.height, out_of_range: out.out_of_range, engine: out.engine, provenance: out.provenance })) }, "\u2193 With provenance"))),
+                    React.createElement("a", { download: "prediction-with-provenance.json", href: 'data:application/json,' + encodeURIComponent(JSON.stringify({ map: out.map, raw: out.raw, width: out.width, height: out.height, out_of_range: out.out_of_range, training_range: out.training_range, outside: out.outside, engine: out.engine, provenance: out.provenance })) }, "\u2193 With provenance"))),
             page === 2 && React.createElement(Registry, { busy: busy, task: task, runs: history }),
             page === 3 && React.createElement("section", null,
                 React.createElement("h2", null, "Convert neural checkpoint"),
@@ -373,6 +576,7 @@ function App() {
                     h.python,
                     " \u00B7 ONNX Runtime ",
                     h.ort),
-                React.createElement(Archive, { history: history, task: task }))));
+                React.createElement(Archive, { history: history, task: task })),
+            page === 7 && React.createElement(Research, { busy: busy, task: task, history: history })));
 }
 ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App, null));

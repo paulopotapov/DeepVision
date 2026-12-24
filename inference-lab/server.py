@@ -9,8 +9,9 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from PIL import Image
 from engines import *
-from spectral import scene,train
-import provenance
+from spectral import train
+from datasets import decode
+import datasets,provenance,research
 
 app=FastAPI(title='BioVision Inference Lab')
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1','testserver'])
@@ -75,6 +76,8 @@ def status():
         # The full block is in the report. Models and datasets are enough for the interface
         if 'provenance' in r:
             r['provenance']={k:v for k,v in r['provenance'].items() if k in ('release','models','outputs','datasets')}
+        if 'study' in r:
+            r['study']={k:v for k,v in r['study'].items() if k in ('train','external')}
         history.append(r)
     release=registry.current()
     engines={}
@@ -231,14 +234,35 @@ def make_validation(r,p,key,source,reference,release):
     save(r)
     check(r,p,[v],torch_version)
 
-def experiment(kind,keys,batch,source=None,reference=None):
+def make_study(r,p,train,external):
+    """Train and compare research models. They become candidates that no release can contain."""
+    rows=[*train,*external]
+    add_refs(p,'datasets',*rows)
+    r['study']=dict(protocol=research.protocol,train=[d['name'] for d in train],external=[d['name'] for d in external],datasets={d['name']:d['detail'] for d in rows})
+    save(r)
+    data=[datasets.Data(d['name'],registry.get(d['sha256']),d['detail']['columns']) for d in rows]
+    train,external=data[:len(train)],data[len(train):]
+    # Protocol and splits are on record before any model exists
+    splits=research.check(train,external,research.protocol)
+    p['splits']=[dict(source=n,sha256=registry.put(datasets.freeze(**s)),parts=dict(zip(datasets.parts,np.bincount(s['part'],minlength=4).tolist()))) for n,s in splits.items()]
+    save(r)
+    splits={s['source']:datasets.thaw(registry.get(s['sha256'])) for s in p['splits']}
+    made=research.fit(train,external,splits=splits)
+    p['artifacts']=[dict(name=f"{source}-{family}-{i}.{'ubj' if family=='tree' else 'pt'}",source=source,family=family,sha256=registry.put(data)) for (source,family),members in made.items() for i,data in enumerate(members)]
+    trained={d['name']:registry.ref(d) for d in rows}
+    registry.add_candidates(r['id'],[dict(a,dataset=trained[a['source']],split=next(s['sha256'] for s in p['splits'] if s['source']==a['source']),processing=p['processing']['sha256'],code=p['code']['sha256'],environment=p['environment']['sha256']) for a in p['artifacts']])
+    save(r)
+    r['study']['results']=research.analyse(made,train,external,splits=splits)
+
+def experiment(kind,keys,batch,source=None,reference=None,chosen=None):
     """Run one job and keep its record, whatever the outcome.
 
     `source` is the version to convert or validate. `reference` is the PyTorch version to compare with.
+    `chosen` holds the training and external datasets of a study.
     """
     with exclusive(kind):
         p=dict(models=[],outputs=[],datasets=[],evaluations=[])
-        r=dict(id=uuid.uuid4().hex,date=datetime.datetime.now(datetime.timezone.utc).isoformat(),kind=kind,status='running',hardware=hardware(),keys=keys,batch=batch,dataset='synthetic v1',results=[],provenance=p)
+        r=dict(id=uuid.uuid4().hex,date=datetime.datetime.now(datetime.timezone.utc).isoformat(),kind=kind,status='running',hardware=hardware(),keys=keys,batch=batch,dataset='declared' if kind=='study' else 'synthetic v1',results=[],provenance=p)
         save(r)
         try:
             p.update(provenance.capture(r['hardware']))
@@ -254,6 +278,8 @@ def experiment(kind,keys,batch,source=None,reference=None):
                 make_validation(r,p,keys[0],source,reference,release)
             elif kind=='training':
                 make_training(r,p)
+            elif kind=='study':
+                make_study(r,p,*chosen)
             else:
                 raise ValueError(f'Unknown experiment {kind}')
             r['status']='passed'
@@ -278,18 +304,28 @@ def optimize(key:Literal['onnx','fused','int8'],source:Number|None=None):
         registry.version('torch' if key=='onnx' else 'onnx',source)
     return experiment('conversion',[key],0,source=source)
 
-def decode(data,fmt):
-    if fmt=='sample':
-        return scene()
-    if fmt=='csv':
-        a=np.loadtxt(io.BytesIO(data),delimiter=',',dtype='f',ndmin=2)
-        if not 1<=len(a)<=262144 or a.shape[1]!=3:
-            raise ValueError('Use 1–262144 rows of three columns')
-        return a.reshape(-1,1,3)
-    with Image.open(io.BytesIO(data),formats=['PNG','TIFF']) as im:
-        if im.mode!='RGB' or max(im.size)>1024 or im.width*im.height>262144 or getattr(im,'n_frames',1)!=1:
-            raise ValueError('Use a single RGB frame up to 1024 per side and 262144 pixels')
-        return np.asarray(im,dtype='f')/255
+@functools.lru_cache(maxsize=4)
+def detector(training,calibration):
+    """Training range of a model, from the stored sets it was made with, or from the documented ones."""
+    if training:
+        parts=[np.load(io.BytesIO(registry.get(sha)),allow_pickle=False)[:,:3] for sha in (training,calibration)]
+    else:
+        parts=[simulate(*sets[role])[0] for role in ('training','validation')]
+    return research.Detector(*map(features,parts))
+
+def training_range(v,release,z):
+    """Which spectra are unlike those that a model was trained on. Returns (summary, flags)."""
+    if v['model'] in registry.derived:
+        v=registry.torch_reference(v) or active('torch',release)
+    used=v['detail'].get('datasets')
+    if used and len(used)==2:
+        found,names=detector(used[0]['sha256'],used[1]['sha256']),[f"{d['name']} v{d['version']}" for d in used]
+    elif v['sha256']==shipped.get(v['model']):
+        found,names=detector(None,None),['synthetic-training','synthetic-validation']
+    else:
+        return dict(known=False,reason='The training data of this model were not recorded'),None
+    flags=found.outside(z)
+    return dict(known=True,recorded=bool(used),training=names[0],calibration=names[1],quantile=research.protocol['detector']['quantile'],outside=int(flags.sum()),share=float(flags.mean())),flags.astype(int).tolist()
 
 @functools.lru_cache
 def host():
@@ -310,9 +346,10 @@ def infer_map(data,fmt,k):
         raw=predict(run,(z[i:i+4096] for i in range(0,len(z),4096)))
         out=postprocess(raw,len(z)).ravel()
         elapsed=(time.perf_counter()-start)*1000
+        shift,flags=training_range(v,release,z)
         source=dict(format=fmt,sha256=None if fmt=='sample' else registry.digest(data),decoded_sha256=registry.digest(cube.tobytes()),shape=list(cube.shape),dtype=str(cube.dtype))
         identified=dict(**provenance.capture(host(),'fast'),release=release['id'],models=[registry.ref(v)],input=source)
-        return dict(width=cube.shape[1],height=cube.shape[0],preview_peak=float(cube.max()),input=np.rint(cube/cube.max()*255).astype('uint8').ravel().tolist(),map=out.tolist(),raw=raw.ravel().tolist(),out_of_range=out_of_range(raw),mean=float(out.mean()),ms=elapsed,engine=k,source=fmt,provenance=identified)
+        return dict(width=cube.shape[1],height=cube.shape[0],preview_peak=float(cube.max()),input=np.rint(cube/cube.max()*255).astype('uint8').ravel().tolist(),map=out.tolist(),raw=raw.ravel().tolist(),out_of_range=out_of_range(raw),training_range=shift,outside=flags,mean=float(out.mean()),ms=elapsed,engine=k,source=fmt,provenance=identified)
     except (ValueError,OSError,Image.DecompressionBombError) as e:
         raise HTTPException(422,str(e))
     except (registry.IntegrityError,sqlite3.Error):
@@ -321,16 +358,62 @@ def infer_map(data,fmt,k):
         logging.exception('Inference failed')
         raise HTTPException(500,'Inference failed')
 
-@app.post('/api/infer/{k}')
-async def infer(request:Request,k:str,fmt:Literal['sample','csv','image']='sample'):
-    if k not in files or not available(k):
-        raise HTTPException(422,'Unavailable engine')
+async def upload(request):
     data=bytearray()
     async for chunk in request.stream():
         if len(data)+len(chunk)>4194304:
             raise HTTPException(413,'4 MiB limit')
         data.extend(chunk)
-    return await run_in_threadpool(analyze,bytes(data),fmt,k)
+    return bytes(data)
+
+@app.post('/api/infer/{k}')
+async def infer(request:Request,k:str,fmt:Literal['sample','csv','image']='sample'):
+    if k not in files or not available(k):
+        raise HTTPException(422,'Unavailable engine')
+    return await run_in_threadpool(analyze,await upload(request),fmt,k)
+
+# Research
+
+class DatasetChoice(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    name:Annotated[str,Field(max_length=60)]
+    version:Number|None=None
+
+class Study(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    train:Annotated[list[DatasetChoice],Field(min_length=1,max_length=4)]
+    external:Annotated[list[DatasetChoice],Field(max_length=8)]=[]
+
+def choose(item):
+    if item.name==datasets.generated and item.version is None:
+        return datasets.analytic()
+    found=registry.dataset(item.name,item.version)
+    if found['detail'].get('role')!='research':
+        raise HTTPException(422,f'{item.name} is not a research dataset')
+    return found
+
+@app.post('/api/research/study')
+def study(body:Study):
+    chosen=[[choose(d) for d in part] for part in (body.train,body.external)]
+    return experiment('study',[f"{d['name']} v{d['version']}" for d in chosen[0]],0,chosen=chosen)
+
+@app.get('/api/research')
+def research_overview():
+    """Research datasets and the protocol that every study follows."""
+    return dict(generated=datasets.generated,protocol=research.protocol,datasets=[d for d in registry.overview()['datasets'] if d['detail'].get('role')=='research'])
+
+def import_upload(data,fmt,name,declared):
+    try:
+        datasets.check_name(name)
+        made=datasets.spectra_csv(data,name) if fmt=='csv' else datasets.image(data,name)
+        return datasets.register(name,made,**declared)
+    except (ValueError,OSError,Image.DecompressionBombError) as e:
+        raise HTTPException(422,str(e))
+
+@app.post('/api/research/import')
+async def import_dataset(request:Request,name:str,fmt:Literal['csv','image'],kind:Literal['simulated','phantom','measured'],source:str,authorization:str,non_patient:bool):
+    """Store uploaded spectra as a research dataset. The declaration is kept with every version."""
+    return await run_in_threadpool(import_upload,await upload(request),fmt,name,dict(kind=kind,source=source,authorization=authorization,non_patient=non_patient))
 
 try:
     recover()

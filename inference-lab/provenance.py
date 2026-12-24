@@ -77,10 +77,29 @@ def stored(record):
     p=record['provenance']
     for v in [*p['models'],*p['outputs']]:
         yield f"artifacts/{v['model']}-v{v['version']}{Path(registry.seeds[v['model']]).suffix}",v['sha256']
+    # Models trained inside a study. They belong to no release
+    for a in p.get('artifacts',[]):
+        yield 'research/'+a['name'],a['sha256']
+    for s in p.get('splits',[]):
+        yield f"splits/{s['source']}.npy",s['sha256']
+    declared=record.get('study',{}).get('datasets',{})
     for d in p['datasets']:
         yield f"datasets/{d['name']}-v{d['version']}.npy",d['sha256']
+        if declared.get(d['name'],{}).get('manifest'):
+            yield f"datasets/{d['name']}-v{d['version']}.manifest.json",declared[d['name']]['manifest']
     for name,sha in p['code']['files'].items():
         yield 'code/'+name,sha
+
+def missing(record):
+    """What a passed study should contain but does not."""
+    p,s=record['provenance'],record.get('study',{})
+    results=s.get('results',{})
+    parts={
+        'datasets':(s.get('train',[])+s.get('external',[]),[d['name'] for d in p['datasets']]),
+        'splits':(s.get('train',[]),[x['source'] for x in p.get('splits',[])]),
+        'models':(s.get('train',[]),[a['source'] for a in p.get('artifacts',[])]),
+        'evaluations':(s.get('train',[]),[e['source'] for e in results.get('evaluations',[])])}
+    return [f'The study does not identify its {part}'+(f" for {', '.join(sorted(set(needed)-set(found)))}" if needed else '') for part,(needed,found) in parts.items() if not needed or set(needed)-set(found)]
 
 # What a passed record of each kind must identify. Training uses no earlier model, so its models are outputs
 required={
@@ -92,6 +111,8 @@ required={
 def omissions(record):
     """References that a passed record of this kind should contain but does not."""
     p,kind=record['provenance'],record['kind']
+    if kind=='study':
+        return missing(record)
     if kind not in required:
         return [f'Unknown kind of experiment: {kind}']
     found=[f'The record does not identify its {part}' for part in required[kind] if not p[part]]
@@ -124,18 +145,26 @@ def trace(record):
     return dict(id=record['id'],status=record['status'],complete=not problems,problems=problems,provenance=p)
 
 readme='''BioVision Inference Lab experiment export
-Research use only. Synthetic data. No clinical validation.
+Research use only. No clinical validation. Benchmarks use synthetic data. A study
+declares the source and authorization of each dataset in record.json. Check them
+before you share this file.
 
 record.json     Original record with models, data, processing and environment
 artifacts/      Exact model files
-datasets/       Exact spectra: three reflectance columns, then the label
+research/       Models trained by a study, if this is one
+splits/         For each training source of a study, the sample identity and part
+                (0 training, 1 validation, 2 calibration, 3 test) of every row
+datasets/       Exact spectra: three reflectance columns, then the label. Study
+                tables have more columns, named in record.json. Their manifests
+                give the SHA-256 of every source file
 code/           Source files that ran the experiment, with pinned requirements
 MANIFEST.json   SHA-256 of every other file
 
 With Python 3.12 and code/requirements.txt installed, run:
   python code/reproduce.py
-It checks every file, then recomputes the recorded quality metrics.
-It does not repeat training, conversion or timing. Timing depends on the host.
+It checks every file, then recomputes the recorded quality metrics. For a study,
+add --retrain to train its models again as well.
+It does not repeat other training, conversion or timing. Timing depends on the host.
 '''
 
 def bundle(record):
