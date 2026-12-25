@@ -14,7 +14,7 @@ A local research application for comparing pixel-wise three-band oxygenation reg
 | Google Cloud Run | Prepared locally, deployment deferred | Docker build, readiness, synthetic PyTorch inference and cross-origin rejection on the development Mac |
 | GitHub Actions | CPU workflow configured | Each run builds the CPU image, runs the automated tests, smoke tests the live API with a five-engine synthetic benchmark, then promotes, rolls back, restarts and reproduces an export. See the [runs](https://github.com/paulopotapov/DeepVision/actions/workflows/inference-lab.yml) for current status |
 | Apple M4 | Engines measured | MPS FP32, MPS FP16 and CoreML ran and matched CPU PyTorch. No useful speedup, see [results](docs/BIL-005.md#apple) |
-| NVIDIA GPU | Unverified | Requires a compatible host and drivers |
+| NVIDIA GPU | Unverified for this code | A separate Kaggle notebook ran the same models on Tesla T4 GPUs, see [what it shows](docs/BIL-005.md#nvidia) |
 
 ## Validation status
 
@@ -24,7 +24,7 @@ A local research application for comparing pixel-wise three-band oxygenation reg
 | Validated on simulated spectra only | Research datasets, MCX/PMCX import, leakage checks and the study protocol. The [recorded study](docs/BIL-004.md#results) used 6,750 upstream Monte Carlo samples for training sources and 2,350 more for external evaluation |
 | Simulated failures | GPU out-of-memory and missing CUDA (`test_gpu_failure`), interrupted jobs, corrupted checkpoint, and stub engines that return invalid shapes, non-finite or out-of-range values. These verify error handling. They are not evidence of GPU execution |
 | Skipped without hardware | `test_cuda` and `test_accelerated_engines` report each accelerated engine separately. A skip is not a pass |
-| Unverified | All NVIDIA execution, accuracy and performance, the GPU container image, Cloud Run deployment, multi-user operation, accuracy on measured spectra, any clinical use |
+| Unverified | NVIDIA execution, accuracy and performance of this code, the GPU container image, Cloud Run deployment, multi-user operation, accuracy on measured spectra, any clinical use |
 
 ## Prediction semantics
 
@@ -100,7 +100,7 @@ The **Acceleration** page measures every engine that the computer supports: late
 ./launch-local.sh request_profile.py
 ```
 
-On an NVIDIA Linux host, start the GPU image as described under [Isolated deployment](#isolated-deployment), then run `docker compose exec lab python manage.py accelerate`. No NVIDIA result exists yet. On an Apple M4, MPS and CoreML matched PyTorch, but MPS was slower than the CPU and CoreML was slower than ONNX Runtime with four CPU threads.
+On an NVIDIA Linux host, start the GPU image as described under [Isolated deployment](#isolated-deployment), then run `docker compose exec lab python manage.py accelerate`. This code has no NVIDIA result yet. A [separate notebook](docs/BIL-005.md#nvidia) has. On an Apple M4, MPS and CoreML matched PyTorch, but MPS was slower than the CPU and CoreML was slower than ONNX Runtime with four CPU threads.
 
 ## Kubernetes
 
