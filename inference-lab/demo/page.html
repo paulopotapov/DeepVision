@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BioVision Inference Lab</title>
+<meta name="claude:search" content="Interactive demo of BioVision Inference Lab: estimates an oxygen map from simulated three-band tissue images in the browser, with a choice of AI model and CPU or GPU. Dark laboratory interface with zoomable images, movable regions, spectra, histograms, benchmarks and model checks.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0b1013;--panel:#10171b;--head:#161f24;--line:#29353b;--ink:#eef3f3;--soft:#a9b7ba;--teal:#5fd9b8;--one:#1fa787;--two:#b98a1c;--pick:#17393a;--warn:#e9b04a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 "Source Sans 3","Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+button,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+h1,h2,h3,p{margin:0}
+[hidden]{display:none!important}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.app{display:grid;grid-template:auto 1fr auto/196px 1fr;height:100vh;height:100dvh;min-height:680px}
+header{grid-column:1/-1;display:flex;align-items:center;gap:10px 18px;padding:9px 18px;border-bottom:1px solid var(--line)}
+h1{font-size:23px;font-weight:700;letter-spacing:.2px}
+h1 span{font-size:16px;font-weight:400;border-left:1px solid var(--soft);margin-left:14px;padding-left:16px}
+.file{margin:auto;color:var(--soft)}
+.file b{font-weight:500;color:var(--ink);border-left:1px solid var(--soft);margin-left:12px;padding-left:14px}
+.pick{position:relative}
+.pick>button{display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 11px;height:38px;white-space:nowrap}
+.pick>button:hover,.pick>button[aria-expanded=true]{border-color:var(--teal)}
+.pick>button span{overflow:hidden;text-overflow:ellipsis}
+.pick small{color:var(--soft);font-size:14px}
+.menu{position:absolute;right:0;top:44px;z-index:9;width:330px;max-width:calc(100vw - 32px);background:#131c21;border:1px solid #3a4a51;border-radius:8px;padding:6px;box-shadow:0 18px 50px #000a}
+.menu button{display:grid;grid-template-columns:20px 1fr;gap:0 8px;width:100%;text-align:left;background:none;border:0;border-radius:5px;padding:9px 10px}
+.menu button:hover:not([aria-disabled=true]),.menu button:focus-visible{background:#1d2a30}
+.menu button[aria-checked=true]{background:var(--pick)}
+.menu button i{grid-row:span 2;width:12px;height:12px;border:1.5px solid var(--soft);border-radius:50%;margin-top:5px}
+.menu button[aria-checked=true] i{border:4px solid var(--teal)}
+.menu button b{font-weight:600}
+.menu button span{color:var(--soft);font-size:14px}
+.menu button[aria-disabled=true]{cursor:not-allowed}
+.menu button[aria-disabled=true] b{color:var(--soft);font-weight:500}
+.go{background:var(--teal);color:#06231c;font-weight:600;border:0;border-radius:6px;height:38px;padding:0 16px;white-space:nowrap}
+.go:hover{background:#82e6cb}.go:disabled{opacity:.6;cursor:wait}
+nav{border-right:1px solid var(--line);padding:10px 0;overflow:auto}
+nav button{display:flex;align-items:center;gap:13px;width:100%;background:none;border:0;border-left:3px solid transparent;padding:12px 18px;font-size:16px;text-align:left}
+nav button:hover{background:#141d21}
+nav [aria-current]{background:var(--pick);border-color:var(--teal)}
+nav h2{font-size:14px;font-weight:500;color:var(--soft);border-top:1px solid var(--line);margin:12px 14px 4px;padding:14px 4px 0}
+nav .p{padding:8px 18px;font-size:15px;gap:10px;line-height:1.25}
+nav .p small{display:block;color:var(--soft);font-size:13.5px}
+nav .p svg{align-self:flex-start;margin-top:1px}
+main{padding:10px;overflow:auto}
+footer{grid-column:1/-1;border-top:1px solid var(--line);padding:8px 18px;font-size:14px;color:var(--soft);display:flex;gap:4px 18px;flex-wrap:wrap;justify-content:space-between}
+.panel{background:var(--panel);border:1px solid var(--line);display:flex;flex-direction:column}
+.panel>h2,.bar{background:var(--head);border-bottom:1px solid var(--line);font-size:17px;font-weight:600;padding:8px 12px}
+.bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-block:6px}
+.bar h2{font-size:17px;font-weight:600;margin-right:auto}
+.bar button{background:none;border:1px solid transparent;border-radius:4px;padding:3px 7px;font-size:14px;color:var(--soft);min-height:28px}
+.bar button:hover{color:var(--ink);background:#223037}
+.bar button[aria-pressed=true]{color:var(--ink);border-color:#3f5a5b;background:var(--pick)}
+.seg{display:flex;gap:2px}
+.body{padding:12px;flex:1}
+#inference{display:grid;gap:10px;height:100%;min-height:600px;grid-template:minmax(0,1.62fr) minmax(200px,1fr)/calc((100% - 350px)/2) minmax(0,1fr) 268px}
+#inference .side{grid-row:1/3;grid-column:3;overflow:auto}
+.view{position:relative;flex:1;min-height:0;display:flex}
+.view canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y;cursor:grab}
+.stage{position:relative;flex:1;overflow:hidden}
+.scale{width:62px;padding:10px 0 10px 10px;display:flex;gap:5px;font-size:13.5px}
+.scale i{width:15px;border:1px solid #6d7d83}
+.scale div{display:flex;flex-direction:column;justify-content:space-between;margin:-9px 0}
+.chart{flex:1;position:relative;min-height:170px}
+.chart svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.chart text{fill:var(--soft);font-size:13.5px}
+.chart .v{fill:var(--ink)}
+.key{display:flex;gap:16px;font-size:14px;font-weight:400}
+.key i{display:inline-block;width:16px;height:3px;border-radius:2px;margin-right:6px;vertical-align:4px}
+.tip{position:fixed;z-index:20;pointer-events:none;background:#1b262c;border:1px solid #44555c;border-radius:6px;padding:7px 10px;font-size:14px;box-shadow:0 8px 24px #0009;white-space:pre-line}
+table{border-collapse:collapse;width:100%}
+td,th{text-align:left;font-weight:400;padding:8px 4px;border-bottom:1px solid var(--line)}
+thead th{color:var(--soft);font-size:14px;vertical-align:bottom}
+td{text-align:right}thead th+th{text-align:right}#files :is(td,th):nth-child(2){text-align:left}
+tr.on{background:var(--pick)}
+.side h2{border-top:1px solid var(--line)}.side h2:first-child{border-top:0}
+.note{color:var(--soft);font-size:14px;line-height:1.4}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px}
+.tabs button{background:#141d21;border:1px solid var(--line);border-radius:4px;padding:7px;display:flex;gap:8px;align-items:center;justify-content:center}
+.tabs button[aria-pressed=true]{background:var(--pick);border-color:#3f7a72}
+.tabs i{width:9px;height:9px;border-radius:2px}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:min-content}
+.wide{grid-column:1/-1}
+.title{font-size:25px;font-weight:600;padding:4px 2px 0}
+.title+p{padding:0 2px 4px;color:var(--soft)}
+.tiles{display:flex;gap:10px 34px;flex-wrap:wrap;margin-bottom:8px}
+.tiles b{display:block;font-size:27px;font-weight:600;line-height:1.15}
+.tiles span{color:var(--soft);font-size:14px}
+.split{display:flex;gap:24px}.split .tiles{flex-direction:column;flex-wrap:nowrap;width:215px;flex:none;margin:6px 0 0;gap:12px}
+.rows{display:grid;grid-template-columns:auto 1fr;gap:15px 14px;align-items:center;padding:8px 0}
+.rows div{display:flex;align-items:center;gap:9px}
+.rows i{height:18px;background:var(--one);border-radius:0 4px 4px 0;min-width:2px}
+.scroll{overflow-x:auto}.scroll td,.scroll th{white-space:nowrap;padding-inline:10px}
+code{font:13.5px ui-monospace,Menlo,monospace;color:var(--soft)}
+.ok{color:var(--teal)}
+@media(max-width:1180px){.file{display:none}header .pick:first-of-type{margin-left:auto}#inference{height:auto;grid-template:360px 230px auto/1fr 1fr}#inference .side{grid-row:3;grid-column:1/-1}}
+@media(max-width:760px){.app{display:block;height:auto}header{flex-wrap:wrap}h1{width:100%}header .pick:first-of-type{margin:0}.pick{position:static;flex:1 1 40%}.pick>button{width:100%;height:44px;overflow:hidden;justify-content:space-between}.go{height:44px;flex:1}.menu{left:16px;right:16px;top:auto;margin-top:6px;width:auto}header{position:relative}
+nav{border:0;border-bottom:1px solid var(--line);display:flex;padding:0;overflow-x:auto}nav button{width:auto;flex:none;border-left:0;border-bottom:3px solid transparent}nav h2,nav .p small,nav .p svg{display:none}nav .p{font-size:16px}
+header .pick small{display:none}.go{flex:1 1 100%}.split{flex-direction:column}.split .tiles{flex-direction:row;flex-wrap:wrap;width:auto}#inference{display:flex;flex-direction:column;height:auto}.view{height:330px;flex:none}.grid{display:block}.grid>*{margin-bottom:10px}.chart{min-height:220px}.bar button{min-height:40px;min-width:38px}}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <h1>BioVision<span>Inference Lab</span></h1>
+  <div class="file">Research workspace<b id="file"></b></div>
+  <div class="pick"><button id="model" aria-haspopup="menu" aria-expanded="false"></button><div class="menu" role="menu" hidden></div></div>
+  <div class="pick"><button id="device" aria-haspopup="menu" aria-expanded="false"></button><div class="menu" role="menu" hidden></div></div>
+  <button class="go" id="run">Run inference</button>
+</header>
+<nav id="nav" aria-label="Pages"></nav>
+<main>
+  <section id="inference">
+    <div class="panel"><div class="bar"><h2>Reflectance</h2><div class="seg" id="bands"></div><div class="seg zoom"></div></div><div class="view"><div class="stage"><canvas id="left" tabindex="0" aria-label="Reflectance image. Arrow keys move the selected region."></canvas></div></div></div>
+    <div class="panel"><div class="bar"><h2 id="maptitle"></h2><div class="seg" id="maps"></div><div class="seg zoom"></div></div><div class="view"><div class="stage"><canvas id="right" tabindex="0" aria-label="Oxygen map. Arrow keys move the selected region."></canvas></div><div class="scale"><i></i><div></div></div></div></div>
+    <aside class="panel side">
+      <h2>Region analysis</h2><div class="body" style="flex:none"><div class="tabs" id="tabs"></div><table id="region"></table></div>
+      <h2>Model comparison</h2><div class="body"><table id="compare"></table><p class="note" style="margin-top:9px">Mean absolute error (MAE), lower is better. The test set result was recorded by the full application. The phantom result is computed here.</p></div>
+    </aside>
+    <div class="panel"><div class="bar"><h2>Reflectance by wavelength</h2><div class="key" data-key></div></div><div class="body chart" id="spectra"></div></div>
+    <div class="panel"><div class="bar"><h2>StO₂ distribution</h2><div class="key" data-key></div></div><div class="body chart" id="histogram"></div></div>
+  </section>
+  <section id="benchmarks" class="grid" hidden>
+    <div class="wide"><h2 class="title">Benchmarks</h2><p>The first chart measures the computer you are using. The others are records of the full application, measured on an Apple M4 CPU.</p></div>
+    <div class="panel wide"><div class="bar"><h2>CPU and GPU in this browser</h2><div class="key"><span><i style="background:var(--one)"></i>CPU</span><span><i style="background:var(--two)"></i>GPU</span></div><button id="measure" aria-pressed="true">Measure this computer</button></div><div class="body"><div class="split"><div class="tiles" id="tiles"></div><div class="chart" id="live" style="height:200px"></div></div><p class="note" id="livenote"></p></div></div>
+    <div class="panel"><div class="bar"><h2>Inference engines</h2><div class="seg" id="metric"></div></div><div class="body"><div class="seg bar" id="batch" style="background:none;border:0;padding:0 0 4px"></div><div class="rows" id="engines"></div><p class="note" id="enginenote"></p></div></div>
+    <div class="panel"><h2>Recorded results</h2><div class="body scroll"><table id="records"></table></div></div>
+  </section>
+  <section id="models" class="grid" hidden>
+    <div class="wide"><h2 class="title">Models</h2><p>One network trained on simulated spectra, its three conversions and a tree model for comparison.</p></div>
+    <div class="panel wide"><h2>Model files</h2><div class="body scroll"><table id="files"></table></div></div>
+    <div class="panel"><h2 id="agreetitle">Estimated and true StO₂</h2><div class="body"><div class="chart" id="agree" style="height:290px"></div><p class="note" id="agreenote"></p></div></div>
+    <div class="panel"><h2>Error distribution</h2><div class="body"><div class="tiles" id="errtiles"></div><div class="chart" id="errors" style="height:215px"></div><p class="note">The models were trained on the same simulator that made these phantoms. In the recorded study, models failed on simulators that they were not trained on, so these errors say little about real tissue.</p></div></div>
+  </section>
+</main>
+<footer><span>Simulated phantom. Research use only.</span><span id="status" role="status"></span></footer>
+</div>
+<div class="tip" id="tip" hidden></div>
+<script>
+{
+const DATA=/*DATA*/null;
+const $=id=>document.getElementById(id),W=DATA.width,H=DATA.height,N=W*H,R=32;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const f32=s=>new Float32Array(bytes(s).buffer),u16=s=>new Uint16Array(bytes(s).buffer);
+const icon={flask:'<path d="M9 3h6M10 3v6l-5.5 9.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3M7.5 15h9"/>',bars:'<path d="M4 20V11h3v9M10.500 20V7h3v13M17 20V3h3v17M2 20h20"/>',layers:'<path d="m12 3 9 5-9 5-9-5 9-5ZM3 12.500l9 5 9-5M3 17l9 5 9-5"/>',file:'<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>',down:'<path d="m7 10 5 5 5-5"/>'};
+const svg=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${icon[n]}</svg>`;
+const pct=v=>(100*v).toFixed(1)+'%';
+
+// ---------- Models: the shipped weights, evaluated in the browser ----------
+function features(rgb,n){                       // spectral.features
+  const out=new Float32Array(n*3);
+  for(let i=0,j=0;i<n;i++,j+=3){
+    const a=rgb[j]/255,b=rgb[j+1]/255,c=rgb[j+2]/255,s=a+b+c;
+    const x=-Math.log(a/s+1e-8),y=-Math.log(b/s+1e-8),z=-Math.log(c/s+1e-8),m=Math.sqrt(x*x+y*y+z*z);
+    out[j]=(x/m-.57)*10;out[j+1]=(y/m-.57)*10;out[j+2]=(z/m-.57)*10;
+  }
+  return out;
+}
+const layers=l=>l.map(x=>({w:f32(x.w),b:f32(x.b)}));
+const fp=layers(DATA.models.fp32),qi=layers(DATA.models.int8.layers),steps=DATA.models.int8.steps;
+const even=v=>{const r=Math.round(v);return r-v===.5&&r%2?r-1:r};
+const snap=(v,[s,z])=>(Math.max(-128,Math.min(127,even(v/s)+z))-z)*s;
+function network(net,q){
+  return(x,n)=>{
+    const out=new Float32Array(n),h=new Float32Array(32),g=new Float32Array(32),[a,b,c]=net;
+    for(let i=0;i<n;i++){
+      let p=x[3*i],r=x[3*i+1],t=x[3*i+2];
+      if(q){p=snap(p,q[0]);r=snap(r,q[0]);t=snap(t,q[0])}
+      for(let k=0;k<32;k++){const v=a.w[3*k]*p+a.w[3*k+1]*r+a.w[3*k+2]*t+a.b[k];h[k]=v>0?v:0;if(q)h[k]=snap(h[k],q[1])}
+      for(let k=0;k<32;k++){let v=b.b[k];const o=32*k;for(let m=0;m<32;m++)v+=b.w[o+m]*h[m];g[k]=v>0?v:0;if(q)g[k]=snap(g[k],q[2])}
+      let v=c.b[0];for(let m=0;m<32;m++)v+=c.w[m]*g[m];
+      if(q)v=snap(v,q[3]);
+      v=1/(1+Math.exp(-v));
+      out[i]=q?snap(v,q[4]):v;
+    }
+    return out;
+  };
+}
+const T=DATA.models.tree,tree={l:u16(T.left),r:u16(T.right),f:bytes(T.feature),v:f32(T.value),roots:u16(T.roots)};
+function forest(x,n){
+  const out=new Float32Array(n),{l,r,f,v,roots}=tree;
+  for(let i=0;i<n;i++){
+    let s=T.base;
+    for(let t=0;t<roots.length;t++){let k=roots[t];while(f[k]<3)k=x[3*i+f[k]]<v[k]?l[k]:r[k];s+=v[k]}
+    out[i]=s;
+  }
+  return out;
+}
+const MODELS={
+  fp32:{name:'Neural network FP32',short:'Network FP32',about:'Two hidden layers of 32 units. CPU or GPU.',run:network(fp),record:'onnx'},
+  int8:{name:'Neural network INT8',short:'Network INT8',about:'The same network with 8-bit weights. CPU.',run:network(qi,steps),record:'int8'},
+  tree:{name:'XGBoost',short:'XGBoost',about:'120 trees with a depth of up to 5. CPU.',run:forest,record:'tree'}};
+const cpu=(key,rgb,n)=>{const out=MODELS[key].run(features(rgb,n),n);for(let i=0;i<n;i++)out[i]=Math.max(0,Math.min(1,out[i]));return out};
+
+// ---------- GPU: the FP32 network as a WebGL 2 shader ----------
+const gpu=(()=>{
+  const c=document.createElement('canvas'),gl=c.getContext('webgl2',{antialias:false,powerPreference:'high-performance'});
+  if(!gl||!gl.getExtension('EXT_color_buffer_float'))return null;
+  const info=gl.getExtension('WEBGL_debug_renderer_info'),raw=String(gl.getParameter(info?info.UNMASKED_RENDERER_WEBGL:gl.RENDERER));
+  const software=/swiftshader|llvmpipe|software|basic render/i.test(raw);
+  const inner=raw.replace(/^ANGLE \((.*)\)$/,'$1').replace(/^[^,]+, */,'').replace(/ANGLE Metal Renderer: /,'').split(/,| Direct3D| \(0x|\/PCIe/)[0].trim();
+  const name=software?'Software renderer':/^$|webkit|mozilla/i.test(inner)?'':inner;
+  const num=v=>{const s=v.toPrecision(9);return/[.e]/.test(s)?s:s+'.0'};
+  const vec=(b,k)=>`vec4(${[0,1,2,3].map(i=>num(b[4*k+i])).join()})`;
+  const first=Array.from({length:8},(_,k)=>`h[${k}]=max(${[0,1,2].map(j=>`vec4(${[0,1,2,3].map(i=>num(fp[0].w[3*(4*k+i)+j])).join()})*x.${'xyz'[j]}`).join('+')}+${vec(fp[0].b,k)},0.);`).join('\n');
+  const second=Array.from({length:8},(_,k)=>`g[${k}]=max(${Array.from({length:8},(_,m)=>`mat4(${[0,1,2,3].flatMap(col=>[0,1,2,3].map(row=>num(fp[1].w[32*(4*k+row)+4*m+col]))).join()})*h[${m}]`).join('+')}+${vec(fp[1].b,k)},0.);`).join('\n');
+  const last=Array.from({length:8},(_,k)=>`dot(${vec(fp[2].w,k)},g[${k}])`).join('+');
+  const shader=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s};
+  const program=gl.createProgram();
+  gl.attachShader(program,shader(gl.VERTEX_SHADER,`#version 300 es
+void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}`));
+  gl.attachShader(program,shader(gl.FRAGMENT_SHADER,`#version 300 es
+precision highp float;precision highp sampler2D;uniform sampler2D bands;out float estimate;
+void main(){vec3 p=texelFetch(bands,ivec2(gl_FragCoord.xy),0).rgb;
+vec3 a=-log(p/(p.r+p.g+p.b)+1e-8);vec3 x=(a/length(a)-.57)*10.;vec4 h[8];vec4 g[8];
+${first}
+${second}
+float v=${last}+${num(fp[2].b[0])};estimate=1./(1.+exp(-v));}`));
+  gl.linkProgram(program);
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS))return null;
+  gl.useProgram(program);
+  const target=gl.createTexture(),input=gl.createTexture(),frame=gl.createFramebuffer();
+  const set=t=>{gl.bindTexture(gl.TEXTURE_2D,t);for(const k of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST)};
+  let size='';
+  function run(rgb,w,h){                         // upload, compute and read back
+    if(size!==w+'x'+h){
+      set(target);gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,w,h,0,gl.RED,gl.FLOAT,null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,frame);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,target,0);
+      if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw new Error('The GPU cannot store the result');
+      size=w+'x'+h;
+    }
+    set(input);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB8,w,h,0,gl.RGB,gl.UNSIGNED_BYTE,rgb);
+    gl.viewport(0,0,w,h);gl.drawArrays(gl.TRIANGLES,0,3);
+    const read=new Float32Array(w*h*4),out=new Float32Array(w*h);
+    gl.readPixels(0,0,w,h,gl.RGBA,gl.FLOAT,read);
+    if(gl.isContextLost()||gl.getError())throw new Error('The GPU stopped');
+    for(let i=0;i<out.length;i++)out[i]=read[4*i];
+    return out;
+  }
+  try{
+    // The GPU is offered only if it agrees with the CPU
+    const t=new Uint8Array(64*64*3);for(let i=0;i<t.length;i++)t[i]=60+(i*7919)%170;
+    const a=run(t,64,64),b=cpu('fp32',t,4096);
+    let d=0;for(let i=0;i<4096;i++)d=Math.max(d,Math.abs(a[i]-b[i]));
+    if(!(d<1e-3))return null;
+    return{run,name:name||'GPU',label:/gpu|software/i.test(name)?name:name?'GPU, '+name:'GPU',software,delta:d,raw};
+  }catch{return null}
+})();
+
+// ---------- State ----------
+const state={page:'inference',scene:0,model:'fp32',device:gpu&&!gpu.software?'gpu':'cpu',band:'photo',map:'estimate',roi:0,zoom:1,cx:.5,cy:.5,metric:'p50',batch:1024,ms:0,out:null};
+const scenes=DATA.phantoms.map(p=>({...p,rois:p.rois.map(r=>[...r]),scores:{}}));
+const scene=()=>scenes[state.scene];
+const COLORS=['var(--one)','var(--two)'],ROI=['ROI 01','ROI 02'];
+const load=src=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=src});
+async function pixels(src){
+  const i=await load(src),c=document.createElement('canvas');c.width=W;c.height=H;
+  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(i,0,0);
+  const d=x.getImageData(0,0,W,H).data,out=new Uint8Array(N*3);
+  for(let k=0;k<N;k++){out[3*k]=d[4*k];out[3*k+1]=d[4*k+1];out[3*k+2]=d[4*k+2]}
+  return out;
+}
+const ramp=(...s)=>s.map(h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)));
+const HEAT=ramp('#000004','#160b39','#420a68','#6a176e','#932667','#bc3754','#dd513a','#f37819','#fca50a','#f6d746','#fcffa4');
+const DIFF=ramp('#4aa8f0','#2a6496','#2b3338','#a5532f','#ff8a55');
+const tint=(r,v)=>{v=Math.max(0,Math.min(1,v))*(r.length-1);const i=Math.min(r.length-2,v|0),f=v-i;return r[i].map((a,k)=>a+(r[i+1][k]-a)*f)};
+const lut=r=>Array.from({length:256},(_,i)=>tint(r,i/255));
+const heat=lut(HEAT),diff=lut(DIFF);
+function paint(fn){
+  const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d'),d=x.createImageData(W,H);
+  for(let i=0;i<N;i++){const v=fn(i);d.data[4*i]=v[0];d.data[4*i+1]=v[1];d.data[4*i+2]=v[2];d.data[4*i+3]=255}
+  x.putImageData(d,0,0);return c;
+}
+const layer={left:null,right:null};
+function layerLeft(){const s=scene();layer.left=state.band==='photo'?s.image:paint(i=>{const v=s.rgb[3*i+ +state.band];return[v,v,v]})}
+function layerRight(){
+  const s=scene(),o=state.out;
+  layer.right=state.map==='estimate'?paint(i=>heat[o[i]*255|0]):state.map==='truth'?paint(i=>heat[s.true[i]*255|0]):paint(i=>diff[Math.max(0,Math.min(255,(o[i]-s.true[i])/.2*127.5+127.5))|0]);
+}
+
+// ---------- Inference ----------
+const usesGpu=()=>state.device==='gpu'&&gpu&&state.model==='fp32';
+const mae=(o,t)=>{let s=0;for(let i=0;i<N;i++)s+=Math.abs(o[i]-t[i]);return s/N};
+let ticket=0;
+async function infer(){
+  const mine=++ticket,s=scene();$('run').disabled=true;$('status').textContent='Running';
+  await new Promise(r=>setTimeout(r,20));
+  if(!s.rgb){
+    const[rgb,t,image]=await Promise.all([pixels(s.bands),pixels(s.truth),load(s.photo)]);
+    s.true=Float32Array.from({length:N},(_,i)=>t[3*i]/255);s.image=image;s.rgb=rgb;
+  }
+  if(mine!==ticket)return;
+  let t=performance.now(),out,failed='';
+  try{out=usesGpu()?gpu.run(s.rgb,W,H):cpu(state.model,s.rgb,N)}
+  catch(e){state.device='cpu';failed=e.message+'. ';t=performance.now();out=cpu(state.model,s.rgb,N)}
+  state.ms=performance.now()-t;state.out=out;s.scores[state.model]=mae(out,s.true);
+  $('run').disabled=false;
+  $('status').textContent=`${failed}${N.toLocaleString('en')} spectra in ${state.ms.toFixed(1)} ms on ${usesGpu()?gpu.name:'the CPU'}`;
+  layerLeft();layerRight();render();
+  for(const k in MODELS)if(!(k in s.scores)){
+    await new Promise(r=>setTimeout(r,30));
+    if(mine!==ticket)return;
+    s.scores[k]=mae(cpu(k,s.rgb,N),s.true);compare();
+  }
+  document.body.dataset.ready=mine;
+}
+
+// ---------- Images and regions ----------
+function fit(c){
+  const r=c.getBoundingClientRect(),d=devicePixelRatio||1;
+  if(c.width!==Math.round(r.width*d)||c.height!==Math.round(r.height*d)){c.width=Math.round(r.width*d);c.height=Math.round(r.height*d)}
+  const k=Math.max(r.width/W,r.height/H)*state.zoom;         // image pixels to CSS pixels
+  const hx=r.width/2/k/W,hy=r.height/2/k/H;
+  state.cx=Math.max(hx,Math.min(1-hx,state.cx));state.cy=Math.max(hy,Math.min(1-hy,state.cy));
+  return{k,d,x:r.width/2-state.cx*W*k,y:r.height/2-state.cy*H*k,w:r.width,h:r.height,r};
+}
+function draw(){
+  if(state.page!=='inference'||!layer.right)return;
+  for(const id of['left','right']){
+    const c=$(id),v=fit(c),x=c.getContext('2d');
+    if(!v.w)continue;
+    x.setTransform(v.d,0,0,v.d,0,0);x.imageSmoothingQuality='high';x.imageSmoothingEnabled=v.k<4;
+    x.drawImage(layer[id],v.x,v.y,W*v.k,H*v.k);
+    scene().rois.forEach((r,i)=>{
+      const a=v.x+r[0]*v.k,b=v.y+r[1]*v.k,s=R*v.k;
+      x.lineWidth=i===state.roi?4.5:3.5;x.strokeStyle='#0009';x.strokeRect(a,b,s,s);
+      x.lineWidth=i===state.roi?2:1.2;x.strokeStyle='#fff';x.strokeRect(a,b,s,s);
+      x.font='600 14px "Source Sans 3",sans-serif';x.textAlign='center';x.lineWidth=3.5;x.strokeStyle='#000b';x.lineJoin='round';x.fillStyle='#fff';
+      const ty=b>22?b-7:b+s+16;
+      x.strokeText(ROI[i],a+s/2,ty);x.fillText(ROI[i],a+s/2,ty);
+    });
+  }
+}
+const place=(i,x,y)=>{scene().rois[i]=[Math.round(Math.max(0,Math.min(W-R,x))),Math.round(Math.max(0,Math.min(H-R,y)))]};
+function zoom(f,px,py){
+  const z=Math.max(1,Math.min(12,state.zoom*f));
+  if(px!=null){state.cx=px+(state.cx-px)*state.zoom/z;state.cy=py+(state.cy-py)*state.zoom/z}
+  state.zoom=z;draw();
+}
+for(const id of['left','right']){
+  const c=$(id);let grab=null;
+  const at=e=>{const v=fit(c);return[(e.clientX-v.r.left-v.x)/v.k,(e.clientY-v.r.top-v.y)/v.k,v.k]};
+  const hit=(x,y,k)=>{const m=6/k,inside=i=>{const r=scene().rois[i];return x>r[0]-m&&x<r[0]+R+m&&y>r[1]-m&&y<r[1]+R+m};return inside(state.roi)?state.roi:inside(1-state.roi)?1-state.roi:-1};
+  c.addEventListener('pointerdown',e=>{const[x,y,k]=at(e),i=hit(x,y,k);grab=i<0?{x:e.clientX,y:e.clientY,cx:state.cx,cy:state.cy,k}:{i,dx:x-scene().rois[i][0],dy:y-scene().rois[i][1]};if(i>=0){state.roi=i;analysis()}c.setPointerCapture(e.pointerId);draw()});
+  c.addEventListener('touchstart',e=>{if(grab&&(grab.i!=null||state.zoom>1))e.preventDefault()},{passive:false});
+  c.addEventListener('pointermove',e=>{
+    const[x,y,k]=at(e);
+    if(!grab){
+      c.style.cursor=hit(x,y,k)<0?'grab':'move';
+      const i=(y|0)*W+(x|0);
+      if(state.out&&e.pointerType==='mouse'&&x>=0&&y>=0&&x<W&&y<H)tip(e,`Estimated ${pct(state.out[i])}\nTrue ${pct(scene().true[i])}`);
+      return;
+    }
+    tip();
+    if(grab.i!=null){place(grab.i,x-grab.dx,y-grab.dy);analysis()}
+    else{state.cx=grab.cx-(e.clientX-grab.x)/grab.k/W;state.cy=grab.cy-(e.clientY-grab.y)/grab.k/H}
+    draw();
+  });
+  for(const n of['pointerup','pointercancel'])c.addEventListener(n,()=>grab=null);
+  c.addEventListener('pointerleave',()=>tip());
+  c.addEventListener('wheel',e=>{e.preventDefault();const[x,y]=at(e);zoom(Math.exp(-e.deltaY/400),x/W,y/H)},{passive:false});
+  c.addEventListener('keydown',e=>{const m={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!m)return;e.preventDefault();const s=e.shiftKey?10:2,r=scene().rois[state.roi];place(state.roi,r[0]+m[0]*s,r[1]+m[1]*s);analysis();draw()});
+}
+document.querySelectorAll('.zoom').forEach(z=>{
+  z.innerHTML='<button aria-label="Zoom in">+</button><button aria-label="Zoom out">−</button><button>Fit</button>';
+  const[a,b,c]=z.children;a.onclick=()=>zoom(1.5);b.onclick=()=>zoom(1/1.5);c.onclick=()=>{state.zoom=1;state.cx=state.cy=.5;draw()};
+});
+
+// ---------- Charts ----------
+const tipbox=$('tip');
+function tip(e,text){
+  tipbox.hidden=!text;if(!text)return;
+  tipbox.textContent=text;
+  tipbox.style.left=Math.min(innerWidth-tipbox.offsetWidth-8,e.clientX+14)+'px';tipbox.style.top=Math.min(innerHeight-tipbox.offsetHeight-8,e.clientY+14)+'px';
+}
+/** Draws axes and returns the plot scales. x and y: {min,max,ticks,format,label,log} */
+function plot(el,x,y,marks,hover){
+  const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;
+  const m={l:62,r:18,t:16,b:46},iw=w-m.l-m.r,ih=h-m.t-m.b;
+  const f=(a,v)=>a.log?(Math.log(v)-Math.log(a.min))/(Math.log(a.max)-Math.log(a.min)):(v-a.min)/(a.max-a.min);
+  const X=v=>m.l+f(x,v)*iw,Y=v=>m.t+ih-f(y,v)*ih;
+  let s=y.ticks.map(t=>`<line x1="${m.l}" x2="${w-m.r}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/><text x="${m.l-9}" y="${Y(t)+4.5}" text-anchor="end">${y.format(t)}</text>`).join('');
+  s+=x.ticks.map(t=>`<text x="${X(t)}" y="${m.t+ih+19}" text-anchor="middle">${x.format(t)}</text>`).join('');
+  s+=`<text x="${m.l+iw/2}" y="${h-7}" text-anchor="middle">${x.label}</text><text transform="translate(15 ${m.t+ih/2}) rotate(-90)" text-anchor="middle">${y.label}</text>`;
+  el.innerHTML=`<svg role="img" aria-label="${esc(y.label)} against ${esc(x.label)}">${s}${marks(X,Y,iw,ih)}<line class="cross" y1="${m.t}" y2="${m.t+ih}" stroke="#7d8f95" visibility="hidden"/></svg>`;
+  const cross=el.querySelector('.cross');
+  el.onpointermove=e=>{
+    const px=e.clientX-el.getBoundingClientRect().left,q=(px-m.l)/iw;
+    if(q<-.02||q>1.02||!hover)return el.onpointerleave();
+    const g=hover(q);if(!g)return el.onpointerleave();
+    cross.setAttribute('x1',X(g[0]));cross.setAttribute('x2',X(g[0]));cross.setAttribute('visibility','visible');tip(e,g[1]);
+  };
+  el.onpointerleave=()=>{cross.setAttribute('visibility','hidden');tip()};
+}
+const dot=(x,y,c,r=4.5)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" stroke="var(--panel)" stroke-width="2"/>`;
+const NM=[660,730,850];
+function inside(r,fn){for(let y=r[1];y<r[1]+R;y++)for(let x=r[0];x<r[0]+R;x++)fn(y*W+x)}
+function region(i){
+  const s=scene(),n=R*R,b=[0,0,0];let e=0,t=0,a=0,q=0;
+  inside(s.rois[i],k=>{const v=state.out[k];e+=v;q+=v*v;t+=s.true[k];a+=Math.abs(v-s.true[k]);for(let c=0;c<3;c++)b[c]+=s.rgb[3*k+c]/255});
+  return{mean:e/n,sd:Math.sqrt(Math.max(0,q/n-(e/n)**2)),true:t/n,error:a/n,bands:b.map(v=>v/n)};
+}
+function analysis(){
+  if(!state.out)return;
+  const a=[region(0),region(1)],g=a[state.roi];
+  $('tabs').innerHTML=ROI.map((r,i)=>`<button aria-pressed="${i===state.roi}"><i style="background:${COLORS[i]}"></i>${r}</button>`).join('');
+  [...$('tabs').children].forEach((b,i)=>b.onclick=()=>{state.roi=i;analysis();draw()});
+  const rows=[['Mean StO₂',pct(g.mean)],['True StO₂',pct(g.true)],['Mean abs. error',g.error.toFixed(4)],['Spread (SD)',(100*g.sd).toFixed(1)+' pts'],['Pixels',(R*R).toLocaleString('en')],['Bands (nm)',NM.join(' / ')],['Device',usesGpu()?'GPU, WebGL 2':'CPU, JavaScript']];
+  $('region').innerHTML='<tbody>'+rows.map(r=>`<tr><th scope="row">${r[0]}</th><td>${r[1]}</td></tr>`).join('')+'</tbody>';
+  const all=a.flatMap(r=>r.bands),lo=Math.max(0,Math.floor(Math.min(...all)*10-.3)/10),hi=Math.min(1,Math.ceil(Math.max(...all)*10+.3)/10),ticks=[];
+  for(let v=lo;v<=hi+1e-9;v+=.1)ticks.push(v);
+  plot($('spectra'),{min:645,max:865,ticks:NM,format:v=>v,label:'Wavelength (nm)'},{min:lo,max:hi,ticks,format:v=>v.toFixed(1),label:'Reflectance'},(X,Y)=>a.map((r,i)=>`<polyline fill="none" stroke="${COLORS[i]}" stroke-width="2" points="${NM.map((n,k)=>X(n)+','+Y(r.bands[k])).join(' ')}"/>`+NM.map((n,k)=>dot(X(n),Y(r.bands[k]),COLORS[i])).join('')).join(''),
+    q=>{const n=NM.reduce((p,c)=>Math.abs(c-645-q*220)<Math.abs(p-645-q*220)?c:p),k=NM.indexOf(n);return[n,`${n} nm\n`+a.map((r,i)=>`${ROI[i]}  ${r.bands[k].toFixed(3)}`).join('\n')]});
+  const B=50,h=scene().rois.map(r=>{const c=new Array(B).fill(0);inside(r,k=>c[Math.min(B-1,state.out[k]*B|0)]+=100/(R*R));return c});
+  const step=[1,2,5,10,20,25].find(s=>Math.max(...h.flat())/s<=4.6)||25,top=Math.ceil(Math.max(...h.flat())/step)*step;
+  plot($('histogram'),{min:0,max:1,ticks:[0,.2,.4,.6,.8,1],format:v=>100*v+'%',label:'Estimated StO₂'},{min:0,max:top,ticks:Array.from({length:Math.round(top/step)+1},(_,i)=>i*step),format:v=>v+'%',label:'Share of pixels'},(X,Y)=>h.map((c,i)=>{
+    let p=`M${X(0)} ${Y(0)}`;c.forEach((v,k)=>p+=`L${X(k/B)} ${Y(v)}L${X((k+1)/B)} ${Y(v)}`);
+    return`<path d="${p}L${X(1)} ${Y(0)}" fill="${COLORS[i]}" fill-opacity=".28" stroke="${COLORS[i]}" stroke-width="1.6"/>`}).join(''),
+    q=>{const k=Math.max(0,Math.min(B-1,q*B|0));return[(k+.5)/B,`${100*k/B}% to ${100*(k+1)/B}%\n`+h.map((c,i)=>`${ROI[i]}  ${c[k].toFixed(1)}% of pixels`).join('\n')]});
+}
+const recorded=(batch,engine)=>DATA.records.runs.find(r=>r.batch===batch).results.find(x=>x.engine===engine);
+function compare(){
+  $('compare').innerHTML='<thead><tr><th>Model</th><th>Test set</th><th>Phantom</th></tr></thead><tbody>'+Object.entries(MODELS).map(([k,m])=>`<tr class="${k===state.model?'on':''}"><th scope="row">${m.short}</th><td>${recorded(1024,m.record).mae.toFixed(4)}</td><td>${scene().scores[k]?.toFixed(4)??'…'}</td></tr>`).join('')+'</tbody>';
+}
+
+// ---------- Benchmarks ----------
+const ENGINES={torch:'PyTorch',onnx:'ONNX Runtime',fused:'ONNX fused',int8:'ONNX INT8',tree:'XGBoost'};
+let device=DATA.device;
+const SIZES=[[64,64],[128,128],[256,256],[512,512],[1024,1024]];
+function live(){
+  const d=device,el=$('live');
+  el.style.display=d?'':'none';$('tiles').style.display=d?'':'none';
+  if(!d){$('livenote').textContent='Nothing has been measured yet. The test runs the FP32 network on five image sizes with synthetic pixels and takes a few seconds.';return}
+  const big=d.rows.at(-1),ratio=big.gpu&&big.cpu/big.gpu;
+  $('tiles').innerHTML=(big.gpu?`<div><b>${ratio>=1?ratio.toFixed(ratio<10?1:0)+'× faster':(1/ratio).toFixed(1)+'× slower'}</b><span>GPU at 1,024 × 1,024 pixels</span></div><div><b>${big.gpu.toFixed(1)} ms</b><span>GPU</span></div>`:'')+`<div><b>${big.cpu.toFixed(0)} ms</b><span>CPU</span></div>`;
+  const all=d.rows.flatMap(r=>[r.cpu,r.gpu]).filter(Boolean),lo=10**Math.floor(Math.log10(Math.min(...all))),hi=10**Math.ceil(Math.log10(Math.max(...all))),ticks=[];
+  for(let v=lo;v<=hi*1.01;v*=10)ticks.push(v);
+  const X0={min:3400,max:1260000,log:true,ticks:d.rows.map(r=>r.n),format:n=>Math.sqrt(n)+'²',label:'Image size (pixels)'};
+  plot(el,X0,{min:lo,max:hi,log:true,ticks,format:v=>(+v.toPrecision(1)).toLocaleString('en'),label:'Time (ms, log scale)'},(X,Y)=>['cpu','gpu'].map((k,i)=>{const r=d.rows.filter(r=>r[k]);return`<polyline fill="none" stroke="${COLORS[i]}" stroke-width="2" points="${r.map(r=>X(r.n)+','+Y(r[k])).join(' ')}"/>`+r.map(r=>dot(X(r.n),Y(r[k]),COLORS[i])).join('')}).join(''),
+    q=>{const v=Math.exp(Math.log(X0.min)+q*Math.log(X0.max/X0.min)),r=d.rows.reduce((p,c)=>Math.abs(Math.log(c.n/v))<Math.abs(Math.log(p.n/v))?c:p);return[r.n,`${Math.sqrt(r.n)} × ${Math.sqrt(r.n)} pixels\nCPU  ${r.cpu.toFixed(2)} ms`+(r.gpu?`\nGPU  ${r.gpu.toFixed(2)} ms`:'')]});
+  $('livenote').textContent=(d.recorded?`Recorded on ${d.recorded}. `:'Measured now on this computer. ')+(d.gpu?`GPU: ${d.gpu}, WebGL 2, including upload and read-back. `:'No GPU is available to this browser. ')+'CPU: JavaScript on one thread. Median time for the FP32 network. ONNX Runtime is much faster than JavaScript on the same CPU, so this is not a comparison with the full application.';
+}
+async function measure(){
+  const b=$('measure');b.disabled=true;
+  const median=a=>a.sort((x,y)=>x-y)[a.length>>1],rows=[];
+  async function time(fn,batch){                  // repeat short runs: browser clocks are coarse
+    fn();const out=[];
+    for(let k=0;k<7;k++){
+      let c=0;const t=performance.now();do{fn();c++}while(performance.now()-t<batch);
+      out.push((performance.now()-t)/c);await new Promise(r=>setTimeout(r,0));
+      if(out.length>=3&&out.reduce((x,y)=>x+y)>900)break;
+    }
+    return median(out);
+  }
+  try{
+    for(const[w,h]of SIZES){
+      b.textContent=`Measuring ${w} × ${h}`;await new Promise(r=>setTimeout(r,20));
+      const src=scene().rgb,rgb=new Uint8Array(w*h*3);for(let i=0;i<rgb.length;i++)rgb[i]=src[i%src.length];
+      rows.push({n:w*h,cpu:await time(()=>cpu('fp32',rgb,w*h),25),gpu:gpu&&!gpu.software?await time(()=>gpu.run(rgb,w,h),25):null});
+    }
+    device={rows,gpu:gpu&&!gpu.software?gpu.name:null};live();
+  }catch(e){$('livenote').textContent=`The measurement stopped: ${e.message}.`}
+  b.disabled=false;b.textContent='Measure again';
+}
+$('measure').onclick=measure;
+const METRICS={p50:['Latency','ms per batch, median. Lower is better.',v=>v<.01?v.toFixed(4):v.toFixed(3)],spectra_s:['Throughput','million spectra per second, whole path. Higher is better.',v=>(v/1e6).toFixed(v<1e6?2:1)]};
+function choose(el,options,current,pick){
+  el.innerHTML=options.map(([k,l])=>`<button aria-pressed="${k===current}">${l}</button>`).join('');
+  [...el.children].forEach((b,i)=>b.onclick=()=>{pick(options[i][0]);el.children[i]?.focus()});
+}
+function engines(){
+  choose($('metric'),Object.entries(METRICS).map(([k,m])=>[k,m[0]]),state.metric,k=>{state.metric=k;engines()});
+  choose($('batch'),DATA.records.runs.map(r=>[r.batch,'Batch '+r.batch.toLocaleString('en')]),state.batch,k=>{state.batch=k;engines()});
+  const m=METRICS[state.metric],rows=Object.keys(ENGINES).map(k=>[k,recorded(state.batch,k)[state.metric]]),top=Math.max(...rows.map(r=>r[1]));
+  $('engines').innerHTML=rows.map(([k,v])=>`<span>${ENGINES[k]}</span><div><i style="width:${84*v/top}%"></i>${m[2](v)}</div>`).join('');
+  $('enginenote').textContent=`Batch of ${state.batch.toLocaleString('en')}, ${m[1]} ${DATA.records.cpu} CPU, one thread, ${DATA.records.date}.`;
+  $('records').innerHTML='<thead><tr><th>Engine</th><th>P50 (ms)</th><th>P95 (ms)</th><th>M spectra/s</th><th>MAE</th></tr></thead><tbody>'+Object.keys(ENGINES).map(k=>{const r=recorded(state.batch,k);return`<tr><th scope="row">${ENGINES[k]}</th><td>${METRICS.p50[2](r.p50)}</td><td>${METRICS.p50[2](r.p95)}</td><td>${METRICS.spectra_s[2](r.spectra_s)}</td><td>${r.mae.toFixed(4)}</td></tr>`}).join('')+'<tr><th scope="row">NVIDIA CUDA, TensorRT</th><td colspan="4" style="color:var(--warn)">Not tested yet</td></tr></tbody>';
+}
+
+// ---------- Models ----------
+function models(){
+  const kind={torch:'PyTorch checkpoint',onnx:'ONNX, FP32',fused:'ONNX, optimized graph',int8:'ONNX, 8-bit QDQ',tree:'XGBoost UBJ'};
+  $('files').innerHTML='<thead><tr><th>Model</th><th>Format</th><th>Size</th><th>Test MAE</th><th>Test RMSE</th><th>Largest difference from PyTorch</th><th>SHA-256</th></tr></thead><tbody>'+Object.keys(ENGINES).map(k=>{const r=recorded(1024,k);return`<tr><th scope="row">${ENGINES[k]}</th><td>${kind[k]}</td><td>${(r.bytes/1024).toFixed(1)} KiB</td><td>${r.mae.toFixed(4)}</td><td>${r.rmse.toFixed(4)}</td><td>${k==='torch'?'Reference':r.max_delta<1e-4?r.max_delta.toExponential(1):r.max_delta.toFixed(4)}</td><td><code>${DATA.files[k].slice(0,12)}</code></td></tr>`}).join('')+'</tbody>';
+  if(!state.out)return;
+  const t=scene().true,o=state.out,name=MODELS[state.model].name,B=64,d=new Float32Array(B*B);
+  $('agreetitle').textContent=`Estimated and true StO₂, ${name}`;
+  let top=0,bias=0,sq=0,abs=0;const E=61,e=new Array(E).fill(0);
+  for(let i=0;i<N;i++){
+    const k=Math.min(B-1,o[i]*B|0)*B+Math.min(B-1,t[i]*B|0),v=o[i]-t[i];d[k]++;if(d[k]>top)top=d[k];
+    bias+=v;sq+=v*v;abs+=Math.abs(v);e[Math.max(0,Math.min(E-1,Math.floor((v+.1525)/.005)))]+=100/N;
+  }
+  const ax=l=>({min:0,max:1,ticks:[0,.2,.4,.6,.8,1],format:v=>100*v+'%',label:l});
+  plot($('agree'),ax('True StO₂'),ax('Estimated StO₂'),(X,Y)=>{
+    let s='';const w=X(1/B)-X(0)+.4,h=Y(0)-Y(1/B)+.4;
+    for(let k=0;k<B*B;k++)if(d[k]){const c=heat[Math.round(50+205*Math.log(1+d[k])/Math.log(1+top))].map(Math.round);s+=`<rect x="${X(k%B/B)}" y="${Y(((k/B|0)+1)/B)}" width="${w}" height="${h}" fill="rgb(${c})"/>`}
+    return s+`<line x1="${X(0)}" y1="${Y(0)}" x2="${X(1)}" y2="${Y(1)}" stroke="#eef3f3" stroke-opacity=".7"/>`});
+  $('agreenote').textContent=`Every pixel of ${scene().name}. Brighter means more pixels, on a log scale. A perfect estimate lies on the line.`;
+  $('errtiles').innerHTML=[[(abs/N).toFixed(4),'Mean absolute error'],[Math.sqrt(sq/N).toFixed(4),'RMSE'],[(bias/N>=0?'+':'−')+Math.abs(bias/N).toFixed(4),'Bias']].map(x=>`<div><b>${x[0]}</b><span>${x[1]}</span></div>`).join('');
+  const m=Math.max(...e),st=[1,2,5,10,20].find(s=>m/s<=4.5)||20,hi=Math.ceil(m/st)*st;
+  plot($('errors'),{min:-.1525,max:.1525,ticks:[-.15,-.1,-.05,0,.05,.1,.15],format:v=>(v>0?'+':'')+Math.round(100*v),label:'Estimated minus true StO₂ (percentage points)'},{min:0,max:hi,ticks:Array.from({length:Math.round(hi/st)+1},(_,i)=>i*st),format:v=>v+'%',label:'Share of pixels'},(X,Y)=>e.map((v,i)=>{const a=-.1525+i*.005;return v?`<rect x="${X(a)+.7}" width="${Math.max(1,X(a+.005)-X(a)-1.4)}" y="${Y(v)}" height="${Y(0)-Y(v)}" fill="var(--one)"/>`:''}).join(''),
+    q=>{const i=Math.max(0,Math.min(E-1,q*E|0)),a=-15+i*.5;return[a/100,`${i===0?a+' points or less':i===E-1?'+'+a+' points or more':(a>0?'+':'')+a+' points'}\n${e[i].toFixed(2)}% of pixels`]});
+}
+
+// ---------- Interface ----------
+const PAGES={inference:['Inference','flask'],benchmarks:['Benchmarks','bars'],models:['Models','layers']};
+function menus(){
+  const m=[...Object.entries(MODELS).map(([k,v])=>({k,name:v.name,about:v.about,on:k===state.model}))];
+  const label=gpu?gpu.label:'GPU',why=!gpu?'This browser gives no access to a suitable GPU.':gpu.software?'No graphics hardware here. Runs on the CPU, slowly.':state.model!=='fp32'?'Runs the FP32 network only.':'Real computation on this computer with WebGL 2.';
+  const d=[{k:'cpu',name:'CPU',about:'One thread of this computer.',on:!usesGpu()},{k:'gpu',name:label,about:why,on:usesGpu(),off:!gpu||state.model!=='fp32'},{k:'cuda',name:'NVIDIA CUDA',about:'Part of the full application. Not tested yet.',off:true}];
+  $('model').innerHTML=`<small>Model</small><span>${MODELS[state.model].name}</span>${svg('down')}`;
+  $('device').innerHTML=`<small>Device</small><span>${usesGpu()?esc(label):'CPU'}</span>${svg('down')}`;
+  fill($('model'),m,k=>{state.model=k});fill($('device'),d,k=>{state.device=k});
+}
+function fill(button,items,pick){
+  const box=button.nextElementSibling;
+  box.innerHTML=items.map(i=>`<button role="menuitemradio" aria-checked="${!!i.on}" aria-disabled="${!!i.off}"><i></i><b>${esc(i.name)}</b><span>${esc(i.about)}</span></button>`).join('');
+  [...box.children].forEach((b,n)=>b.onclick=()=>{if(items[n].off)return;pick(items[n].k);close();button.focus();menus();infer()});
+}
+const close=()=>document.querySelectorAll('.menu').forEach(m=>{m.hidden=true;m.previousElementSibling.setAttribute('aria-expanded','false')});
+for(const id of['model','device'])$(id).onclick=()=>{const m=$(id).nextElementSibling,open=m.hidden;close();m.hidden=!open;$(id).setAttribute('aria-expanded',open);if(open)m.querySelector('[aria-checked=true]')?.focus({focusVisible:false})};
+addEventListener('pointerdown',e=>{if(!e.target.closest('.pick'))close()});
+addEventListener('keydown',e=>{
+  const open=document.querySelector('.menu:not([hidden])');if(!open)return;
+  if(e.key==='Escape'){close();open.previousElementSibling.focus()}
+  const d={ArrowDown:1,ArrowUp:-1}[e.key];
+  if(d){e.preventDefault();const a=[...open.children];a[(a.indexOf(document.activeElement)+d+a.length)%a.length].focus()}
+});
+function nav(){
+  $('nav').innerHTML=Object.entries(PAGES).map(([k,[n,i]])=>`<button ${k===state.page?'aria-current="page"':''}>${svg(i)}${n}</button>`).join('')+'<h2>Phantoms</h2>'+scenes.map((s,i)=>`<button class="p" ${i===state.scene?'aria-current="true"':''}>${svg('file')}<span>${esc(s.name)}<small>${esc(s.title)}</small></span></button>`).join('');
+  const keys=Object.keys(PAGES);
+  [...$('nav').querySelectorAll('button')].forEach((b,i)=>b.onclick=()=>{if(i<keys.length)location.hash=keys[i];else{state.scene=i-keys.length;state.zoom=1;state.cx=state.cy=.5;nav();infer()}$('nav').querySelectorAll('button')[i].focus()});
+  $('file').textContent=scene().name;
+}
+function bars(){
+  choose($('bands'),[['photo','View'],['0','660'],['1','730'],['2','850']],state.band,k=>{state.band=k;bars();layerLeft();draw()});
+  choose($('maps'),[['estimate','Estimated'],['truth','True'],['error','Error']],state.map,k=>{state.map=k;bars();layerRight();draw()});
+  $('maptitle').textContent=state.map==='error'?'StO₂ error':'StO₂';
+  const e=state.map==='error',s=document.querySelector('.scale'),r=e?DIFF:HEAT;
+  s.firstElementChild.style.background=`linear-gradient(to top,${r.map(c=>`rgb(${c})`).join()})`;
+  s.lastElementChild.innerHTML=(e?['+20','+10','0','−10','−20']:['100%','80%','60%','40%','20%','0%']).map(t=>`<span>${t}</span>`).join('');
+}
+function render(){
+  if(state.page==='inference'){analysis();compare();draw()}
+  if(state.page==='benchmarks'){live();engines()}
+  if(state.page==='models')models();
+}
+function route(){
+  const k=location.hash.slice(1);state.page=PAGES[k]?k:'inference';
+  for(const p in PAGES)$(p).hidden=p!==state.page;
+  nav();render();
+}
+document.querySelectorAll('[data-key]').forEach(k=>k.innerHTML=ROI.map((r,i)=>`<span><i style="background:${COLORS[i]}"></i>${r}</span>`).join(''));
+$('run').onclick=infer;
+addEventListener('hashchange',route);
+const resized=new ResizeObserver(()=>render());resized.observe(document.querySelector('main'));
+document.fonts?.ready.then(()=>draw());
+window.biovision={cpu,gpu,state,scenes,measure,get device(){return device}};   // for the tests
+menus();bars();route();infer();
+}
+</script>
+</body>
+</html>

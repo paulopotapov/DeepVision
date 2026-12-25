@@ -6,6 +6,8 @@ A local research application for comparing pixel-wise three-band oxygenation reg
 
 ![Image analysis](docs/analysis.png)
 
+A [portfolio demo](demo/README.md) runs the shipped models in the browser, on simulated tissue pictures.
+
 ## Deployment status
 
 | Environment | Status | What was verified |
