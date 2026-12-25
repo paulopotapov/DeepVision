@@ -21,7 +21,7 @@ The initial batch-1,024 CPU run measured 2.07× lower median inference time for 
 | 5 | Passed on synthetic data | 4,096 held-out labels, MLP MAE .040384 |
 | 6 | Passed on CPU | ONNX, extended graph and calibrated INT8 |
 | 7 | Passed on CPU | Validation and full test comparisons |
-| 8 | Blocked | Apple M4 and CI hosts without NVIDIA CUDA. GPU tests skipped, GPU failures only simulated |
+| 8 | Blocked | Apple M4 and CI hosts without NVIDIA CUDA. A [Kaggle notebook](BIL-005.md#nvidia) ran the same models on Tesla T4 GPUs, but not this code. GPU tests skipped, GPU failures only simulated |
 | 9 | Passed on CPU | Raw timing rows, profile and image run |
 | 10 | Passed | Live model, history, status and experiment exports |
 | 11 | Partial | The original eight automated tests passed and one hardware test skipped. Prediction regression tests were added later, and GPU engines are now skipped individually. Chrome workflow passed. CPU container tests and Kubernetes smoke tests passed. GPU unverified |
