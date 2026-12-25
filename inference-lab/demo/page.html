@@ -142,7 +142,7 @@ header .pick small{display:none}.go{flex:1 1 100%}.split{flex-direction:column}.
     <div class="panel"><h2>Error distribution</h2><div class="body"><div class="tiles" id="errtiles"></div><div class="chart" id="errors" style="height:215px"></div><p class="note">The models were trained on the same simulator that made these phantoms. In the recorded study, models failed on simulators that they were not trained on, so these errors say little about real tissue.</p></div></div>
   </section>
 </main>
-<footer><span>Simulated phantom. Research use only.</span><span id="status" role="status"></span></footer>
+<footer><span>Simulated spectra. Research use only.</span><span id="status" role="status"></span></footer>
 </div>
 <div class="tip" id="tip" hidden></div>
 <script>
@@ -272,7 +272,7 @@ async function pixels(src){
   return out;
 }
 const ramp=(...s)=>s.map(h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)));
-const HEAT=ramp('#081d58','#20368a','#225ea8','#1d7bb5','#1d91c0','#41b6c4','#7fcdbb','#c7e9b4','#ffffd9');
+const HEAT=ramp('#30123b','#4662d7','#36aaf9','#1ae4b6','#72fe5e','#c7ef34','#faba39','#f66b19','#cb2a04','#7a0403');
 const DIFF=ramp('#1f5fc4','#8fb4ea','#f4f6f8','#f0a581','#c4481c');
 const tint=(r,v)=>{v=Math.max(0,Math.min(1,v))*(r.length-1);const i=Math.min(r.length-2,v|0),f=v-i;return r[i].map((a,k)=>a+(r[i+1][k]-a)*f)};
 const lut=r=>Array.from({length:256},(_,i)=>tint(r,i/255));
@@ -442,8 +442,8 @@ function live(){
   const d=device,el=$('live');
   el.style.display=d?'':'none';$('tiles').style.display=d?'':'none';
   if(!d){$('livenote').textContent='Nothing has been measured yet. The test runs the FP32 network on five image sizes with synthetic pixels and takes a few seconds.';return}
-  const big=d.rows.at(-1),ratio=big.gpu&&big.cpu/big.gpu;
-  $('tiles').innerHTML=(big.gpu?`<div><b>${ratio>=1?ratio.toFixed(ratio<10?1:0)+'× faster':(1/ratio).toFixed(1)+'× slower'}</b><span>GPU at 1,024 × 1,024 pixels</span></div><div><b>${big.gpu.toFixed(1)} ms</b><span>GPU</span></div>`:'')+`<div><b>${big.cpu.toFixed(0)} ms</b><span>CPU</span></div>`;
+  const big=d.rows.at(-1);
+  $('tiles').innerHTML=(big.gpu?`<div><b>${big.gpu.toFixed(1)} ms</b><span>GPU (WebGL 2), 1,024 × 1,024 pixels</span></div>`:'')+`<div><b>${big.cpu.toFixed(0)} ms</b><span>CPU (JavaScript, one thread), 1,024 × 1,024 pixels</span></div>`;
   const all=d.rows.flatMap(r=>[r.cpu,r.gpu]).filter(Boolean),lo=10**Math.floor(Math.log10(Math.min(...all))),hi=10**Math.ceil(Math.log10(Math.max(...all))),ticks=[];
   for(let v=lo;v<=hi*1.01;v*=10)ticks.push(v);
   const X0={min:3400,max:1260000,log:true,ticks:d.rows.map(r=>r.n),format:n=>Math.sqrt(n)+'²',label:'Image size (pixels)'};
@@ -507,9 +507,9 @@ function models(){
   const ax=l=>({min:0,max:1,ticks:[0,.2,.4,.6,.8,1],format:v=>100*v+'%',label:l});
   plot($('agree'),ax('True StO₂'),ax('Estimated StO₂'),(X,Y)=>{
     let s='';const w=X(1/B)-X(0)+.4,h=Y(0)-Y(1/B)+.4;
-    for(let k=0;k<B*B;k++)if(d[k]){const c=heat[Math.round(215-205*Math.log(1+d[k])/Math.log(1+top))].map(Math.round);s+=`<rect x="${X(k%B/B)}" y="${Y(((k/B|0)+1)/B)}" width="${w}" height="${h}" fill="rgb(${c})"/>`}
+    for(let k=0;k<B*B;k++)if(d[k]){const c=heat[Math.round(12+225*Math.log(1+d[k])/Math.log(1+top))].map(Math.round);s+=`<rect x="${X(k%B/B)}" y="${Y(((k/B|0)+1)/B)}" width="${w}" height="${h}" fill="rgb(${c})"/>`}
     return s+`<line x1="${X(0)}" y1="${Y(0)}" x2="${X(1)}" y2="${Y(1)}" stroke="#142c41" stroke-opacity=".6"/>`});
-  $('agreenote').textContent=`Every pixel of ${scene().name}. Darker means more pixels, on a log scale. A perfect estimate lies on the line.`;
+  $('agreenote').textContent=`Every pixel of ${scene().name}. Blue means few pixels and red means many, on a log scale. A perfect estimate lies on the line.`;
   $('errtiles').innerHTML=[[(abs/N).toFixed(4),'Mean absolute error'],[Math.sqrt(sq/N).toFixed(4),'RMSE'],[(bias/N>=0?'+':'−')+Math.abs(bias/N).toFixed(4),'Bias']].map(x=>`<div><b>${x[0]}</b><span>${x[1]}</span></div>`).join('');
   const m=Math.max(...e),st=[1,2,5,10,20].find(s=>m/s<=4.5)||20,hi=Math.ceil(m/st)*st;
   plot($('errors'),{min:-.1525,max:.1525,ticks:[-.15,-.1,-.05,0,.05,.1,.15],format:v=>(v>0?'+':'')+Math.round(100*v),label:'Estimated minus true StO₂ (percentage points)'},{min:0,max:hi,ticks:Array.from({length:Math.round(hi/st)+1},(_,i)=>i*st),format:v=>v+'%',label:'Share of pixels'},(X,Y)=>e.map((v,i)=>{const a=-.1525+i*.005;return v?`<rect x="${X(a)+.7}" width="${Math.max(1,X(a+.005)-X(a)-1.4)}" y="${Y(v)}" height="${Y(0)-Y(v)}" fill="var(--one)"/>`:''}).join(''),

@@ -1,21 +1,40 @@
-"""Simulated tissue phantoms with a known oxygen map for the portfolio demo.
+"""Phantoms with a known oxygen map, laid out on a photograph of real blood vessels.
 
-No photograph is used. Each phantom starts from maps of the optical parameters.
-`spectral.optics` turns them into the three bands that the models read, and
-`photo` draws the same maps as a tissue-like picture for display only.
+The photograph is an ordinary colour picture (see `photos/README.md`), so it has no 660, 730
+and 850 nm bands and no measured oxygen. Its vessels give the layout: where the blood is. The oxygen values are chosen here, and `spectral.optics` turns both into the
+three bands that the models read. The models never see the photograph.
 """
 import re
 from pathlib import Path
 import numpy as np
-from scipy.ndimage import gaussian_filter as blur, distance_transform_edt, zoom
+from PIL import Image
+from scipy.ndimage import binary_dilation,distance_transform_edt,gaussian_filter as blur,grey_closing,label
 
 W,H=480,384     # model input
-S=2             # the picture has twice the resolution
+S=2             # the maps are drawn at twice that resolution
+PHOTO=Path(__file__).parent/'photos/retina.jpg'
+# box: part of the photograph, in its pixels. rois: top left corners, in model pixels
 SCENES={
-    'phantom_014':dict(seed=14,title='Venous network',rois=[(188,206),(336,322)],roots=[((-.03,.93),-.62,17),((.42,1.04),-1.1,8),((1.04,.12),2.75,9),((-.03,.42),.35,8)],tissue=.72,vein=.34,lesion=None),
-    'phantom_021':dict(seed=23,title='Low-oxygen region',rois=[(272,170),(96,296)],roots=[((-.03,.2),.35,13),((1.03,.9),-2.6,14),((.62,-.04),1.75,9)],tissue=.76,vein=.42,lesion=(.63,.47,.17)),
-    'phantom_032':dict(seed=35,title='Arterial supply',rois=[(270,196),(62,290)],roots=[((.5,1.04),-1.5,16),((-.03,.62),-.2,9),((1.03,.55),3.3,10)],tissue=.6,vein=.93,lesion=None),
+    'phantom_014':dict(seed=14,title='Vascular network',box=(168,268,1244,1129),rois=[(135,280),(250,130)],lesion=None),
+    'phantom_021':dict(seed=23,title='Low-oxygen region',box=(390,150,990,630),rois=[(292,258),(68,251)],lesion=(.60,.72,.2)),
+    'phantom_032':dict(seed=35,title='Artery and vein',box=(420,835,1010,1307),rois=[(123,197),(382,188)],lesion=None),
 }
+# The large vessels, in pixels of the photograph. Veins are the darker and wider ones.
+VEINS=[
+    [(195,560),(300,410),(450,320),(530,322),(640,340),(800,420),(940,435),(1090,385),(1250,300)],
+    [(530,310),(528,225),(620,155),(700,60)],[(1090,385),(1160,395),(1205,460),(1180,570),(1270,710)],
+    [(808,425),(828,520)],[(910,437),(920,510)],
+    [(175,750),(230,880),(290,1060),(460,1205),(700,1230),(1010,1228),(1240,1135)],
+    [(795,1215),(850,1110),(910,1000),(912,940),(950,870)],[(465,1212),(500,1300)],
+    [(255,935),(350,1005),(550,1022),(670,990)],
+]
+ARTERIES=[
+    [(230,570),(310,400),(400,310),(450,230),(600,155),(780,153),(940,185),(1130,155)],
+    [(935,195),(918,240),(940,340)],
+    [(290,580),(420,510),(500,500),(620,430),(710,500),(770,515),(860,585),(955,640)],
+    [(230,880),(320,895),(430,965),(560,965),(700,920),(840,868),(1050,870),(1270,935)],
+    [(185,860),(270,1010),(440,1130),(600,1215),(700,1290),(840,1280)],
+]
 
 def source(name):
     """One function of spectral.py, without importing PyTorch and XGBoost."""
@@ -28,124 +47,76 @@ def field(r,scale,shape):
     f=blur(r.normal(size=shape),scale,mode='reflect')
     return (f-f.mean())/f.std()
 
-def vessels(r,roots,w,h):
-    """Radius map of branching vessels, in pixels of a w x h canvas."""
-    out=np.zeros((h,w))
-    yy,xx=np.mgrid[:h,:w]
-    def disc(x,y,rad):
-        a,b,c,d=int(max(x-rad-2,0)),int(min(x+rad+3,w)),int(max(y-rad-2,0)),int(min(y+rad+3,h))
-        if a>=b or c>=d:
-            return
-        q=1-((xx[c:d,a:b]-x)**2+(yy[c:d,a:b]-y)**2)/rad**2
-        np.maximum(out[c:d,a:b],rad*np.sqrt(q.clip(0)),out=out[c:d,a:b])
-    def grow(x,y,angle,rad,level):
-        home,turn=angle,0
-        length=(48+19*rad)*r.uniform(.8,1.25)
-        side=r.choice([-1,1])
-        since=0
-        for i in range(int(length)):
-            turn=.93*turn+r.normal(0,.0085)
-            angle+=turn+.035*(home-angle)
-            x+=1.4*np.cos(angle);y+=1.4*np.sin(angle)
-            rad*=1-.0007-.0005*level
-            since+=1
-            disc(x,y,rad)
-            if not(-60<x<w+60 and -60<y<h+60):
-                return
-            if rad>1.7 and since>24+3.6*rad and r.random()<.04:
-                grow(x,y,angle+side*r.uniform(.7,1.2),rad*r.uniform(.42,.68),level+1)
-                side,since=-side,0
-                rad*=.965
-        if rad>1.15 and level<7:
-            grow(x,y,angle+r.uniform(.25,.5),rad*.76,level+1)
-            grow(x,y,angle-r.uniform(.3,.6),rad*.64,level+1)
-    for (x,y),angle,rad in roots:
-        grow(x*w,y*h,angle,rad*w/960,0)
-    return out
+def trace(lines,dark,mask):
+    """Pixels of the named vessels: each straight step is moved to the darkest point close to it."""
+    on=np.zeros(mask.shape,bool)
+    for line in lines:
+        for (a,b),(c,d) in zip(line,line[1:]):
+            for t in np.linspace(0,1,150):
+                x,y=int(a+(c-a)*t)-9,int(b+(d-b)*t)-9
+                near=dark[y:y+19,x:x+19]
+                j,i=np.unravel_index(near.argmax(),near.shape)
+                on[y+j,x+i]=True
+    return on&mask
 
+def vessels():
+    """Blood in the photograph from 0 to about 1, and +1 for arteries or -1 for veins."""
+    rgb=np.asarray(Image.open(PHOTO).convert('RGB'),float)/255
+    green=np.log(blur(rgb[...,1],1.0).clip(.05))
+    round_=np.hypot(*np.mgrid[-15:16,-15:16])<=15
+    dark=blur(grey_closing(green,footprint=round_)-green,.7)   # dark and narrow: vessels, not the macula
+    dark[560:770,262:345]*=.15                                 # pigment at the edge of the optic disc
+    dark[675:732,675:735]=0                                    # reflex in the centre of the macula
+    mask=dark>.075
+    parts,_=label(mask)
+    mask&=np.bincount(parts.ravel())[parts]>90                 # drop specks
+    artery,vein=trace(ARTERIES,dark,mask),trace(VEINS,dark,mask)
+    kind=np.where(artery,1,np.where(vein,-1,0))
+    cross=np.ones((3,3))
+    for _ in range(700):                                       # each vessel passes its kind on to its branches
+        a=binary_dilation(kind>0,cross)&mask&(kind==0)
+        v=binary_dilation(kind<0,cross)&mask&(kind==0)
+        if not (a|v).any():
+            break
+        kind[a]=1;kind[v]=-1
+    _,(j,i)=distance_transform_edt(kind==0,return_indices=True)
+    return ((dark-.05).clip(0)*blur(mask*1.,.7)/.28),mask,kind[j,i]
+
+def cut(m,box,w,h):
+    a,b,c,d=box
+    return np.asarray(Image.fromarray(m[b:d,a:c].astype('f')).resize((w,h),Image.BICUBIC),float)
+
+_layout=None
 def make(name):
-    """Bands as 8-bit RGB (660, 730, 850 nm), true fraction in 0-255 and the display picture."""
+    """Bands as 8-bit RGB (660, 730, 850 nm), true fraction in 0-255 and the photograph."""
+    global _layout
+    _layout=_layout or vessels()
     c=SCENES[name]
     r=np.random.default_rng(c['seed'])
     w,h=W*S,H*S
-    v=vessels(r,c['roots'],w,h)
-    yy,xx=np.mgrid[0:1:h*1j,0:1:w*1j]
-    cover=blur(np.clip(v/3.2,0,1),1.6)
-    tissue=c['tissue']+.05*field(r,90,(h,w))+.022*field(r,22,(h,w))+.012*field(r,5,(h,w))
-    lesion=0
+    blood,mask,kind=_layout
+    thick=cut(blood,c['box'],w,h).clip(0)
+    cover=1-np.exp(-3.2*thick)
+    side=cut(blur(kind*mask*1.,3)/blur(mask*1.,3).clip(1e-3),c['box'],w,h).clip(-1,1)
+    # Oxygen leaves the arteries and falls towards the veins
+    reach=(c['box'][2]-c['box'][0])/22
+    near=blur(blood*(kind>0),reach)-blur(blood*(kind<0),reach)
+    tissue=.61+.17*np.tanh(8*cut(near,c['box'],w,h))+.05*field(r,80,(h,w))+.02*field(r,20,(h,w))+.01*field(r,5,(h,w))
+    lesion=np.zeros((h,w))
     if c['lesion']:
         a,b,s=c['lesion']
-        d=np.hypot((xx-a)*w/h,yy-b)+.022*field(r,40,(h,w))
-        lesion=1/(1+np.exp((d-s)/.022))
-        tissue=tissue*(1-lesion)+.36*lesion
-    vein=c['vein']+.03*field(r,60,(h,w))
-    y=(tissue*(1-cover)+vein*cover).clip(.21,.99)
-    depth=(.58+.05*field(r,70,(h,w))+.5*cover+.12*np.asarray(lesion)).clip(.36,1.28)
+        yy,xx=np.mgrid[0:1:h*1j,0:1:w*1j]
+        lesion=1/(1+np.exp((np.hypot((xx-a)*w/h,yy-b)+.022*field(r,40,(h,w))-s)/.03))
+        tissue=tissue*(1-lesion)+.29*lesion
+    vessel=.66+np.where(side>0,.29,.30)*side+.015*field(r,60,(h,w))
+    vessel=vessel*(1-.6*lesion)+.28*.6*lesion
+    y=(tissue*(1-cover)+vessel*cover).clip(.21,.97)
+    depth=(.56+.05*field(r,70,(h,w))+.55*cover+.1*lesion).clip(.36,1.28)
     amplitude=(.78+.035*field(r,120,(h,w))+.012*field(r,3,(h,w))-.05*cover).clip(.52,.93)
     power=(-.2+.05*field(r,100,(h,w))).clip(-.44,.04)
     small=[blur(m,.8)[::S,::S,None] for m in (y,depth,amplitude,power)]
     bands=source('optics')(*small)+r.normal(0,.003,(H,W,3))
     bands=np.rint(bands.clip(.004,1)*255).astype('uint8')
     truth=np.rint(small[0][...,0]*255).astype('uint8')
-    return bands,truth,photo(r,v,cover,np.asarray(lesion),tissue,c)
-
-def photo(r,v,cover,lesion,tissue,c):
-    """The same vessels and lesion as a wet tissue surface under a surgical light. Display only."""
-    Z=1.5                                   # the picture is finer than the maps
-    up=lambda m:zoom(m,Z,order=1)
-    v=up(blur(v,.6))*Z
-    h,w=v.shape
-    lesion=up(lesion) if lesion.ndim else np.zeros((h,w))
-    n=lambda s:field(r,s*Z,(h,w))
-    lin=lambda *rgb:(np.array(rgb)/255)**2.2
-    mix=lambda a,b,t:a*(1-t[...,None])+b*t[...,None]
-    step=lambda x:1/(1+np.exp(-x))
-    # Tissue: pale and yellow where it is thick, pink where small vessels fill it
-    blush=(.45+.2*n(55)+.13*n(18)+.09*n(6)+.05*n(2.2)).clip(0,1)
-    color=mix(lin(234,184,162),lin(208,120,106),blush)
-    color=mix(color,lin(238,204,166),(.28*step(3*n(38)-2.6)))
-    color=mix(color,lin(120,62,74),.78*lesion)
-    # Blood absorbs green and blue. Thick vessels are dark, thin ones are bright red
-    dark=np.array([.62,1.75,1.55]) if c['vein']<.6 else np.array([.34,1.9,1.75])
-    sink=step(2.2*n(48)-.9)                 # parts of the vessels run under the surface
-    thick=v/7
-    path=thick*(1-sink)+blur(thick,3.2*Z)*sink*.8
-    web=np.zeros((h,w))
-    for s,a,k in ((9,.085,.10),(5,.10,.09),(3,.12,.09)):       # small vessels between the drawn ones
-        web+=k*blur(np.exp(-(n(s)/a)**2),.5*Z)*step(3*n(26)-.4)
-    web*=np.exp(-2.5*thick)
-    halo=blur(thick,9*Z)*.35+blur(thick,3*Z)*.12
-    absorb=1.55*(1-np.exp(-1.25*path))*1.35+web+halo
-    color=color*np.exp(-absorb[...,None]*dark)
-    # A thin wall scatters some light back along the vessel edge
-    wall=np.exp(-((v-1.6*Z)/(1.1*Z))**2)*(thick.max()>0)*(1-sink)*(blur(v,3*Z)>1.4*Z)
-    color+=(.05*wall)[...,None]*lin(255,190,170)
-    # Light spreads inside tissue, red the farthest
-    color=np.stack([.62*blur(color[...,i],.7)+.38*blur(color[...,i],s*Z) for i,s in enumerate((5,2.4,1.8))],-1)
-    # Surface: folds, raised vessels and a moist film
-    height=(blur(v,1.6*Z)*.62*(1-.6*sink)+9*n(95)+2.4*n(30)+.42*n(9)+.13*n(3.5)+.05*n(1.4))
-    gy,gx=np.gradient(height)
-    normal=np.stack([-gx,-gy,np.full_like(gx,1.)],-1)
-    normal/=np.linalg.norm(normal,axis=-1,keepdims=True)
-    unit=lambda *a:np.array(a)/np.linalg.norm(a)
-    key,fill=unit(-.45,-.62,.72),unit(.75,.35,.8)
-    diffuse=.80*(normal@key).clip(0)+.26*(normal@fill).clip(0)+.16
-    hollow=np.exp(-.035*(blur(height,22*Z)-height).clip(0))
-    color*=(diffuse*hollow)[...,None]
-    film=(.55+.45*np.tanh(n(20)))*(.7+.3*np.tanh(2*n(4)))
-    gloss=0
-    for light,power,gain in ((key,220,.95),(key,30,.10),(unit(-.1,-.75,.75),420,.8),(fill,160,.22)):
-        gloss=gloss+gain*(normal@unit(*(light+[0,0,1]))).clip(0)**power
-    gloss=gloss*film.clip(0)
-    gloss=.75*gloss+.25*blur(gloss,2.2*Z)+.10*blur(gloss,9*Z)
-    color+=gloss[...,None]*np.array([1,.985,.96])
-    # Camera: falloff, shallow focus, sensor noise and a soft shoulder
-    yy,xx=np.mgrid[-1:1:h*1j,-1:1:w*1j]
-    d=np.hypot(xx-.05,(yy+.05)*.9)
-    color*=(1.12-.42*d**2.2)[...,None].clip(.3)
-    far=((d-.75)/.6).clip(0,1)[...,None]
-    color=color*(1-far)+blur(color,(1.7*Z,1.7*Z,0))*far
-    color+=r.normal(0,1,(h,w,3))*(.0035+.010*np.sqrt(color.clip(0)))*.55
-    color=blur(color.clip(0),(.45,.45,0))*1.22
-    color=np.where(color>.72,.72+.28*(1-np.exp(-(color-.72)/.28)),color)
-    return np.rint(255*color.clip(0,1)**(1/2.2)).astype('uint8')
+    photo=np.asarray(Image.open(PHOTO).crop(c['box']).resize((W*3,H*3),Image.LANCZOS))
+    return bands,truth,photo

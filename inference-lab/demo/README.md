@@ -8,7 +8,8 @@
 
 | Part | Origin |
 | --- | --- |
-| Tissue pictures and phantoms | Simulated. `phantoms.py` draws maps of vessels and oxygen, `spectral.optics` turns them into three bands, and a separate drawing step makes the tissue-like view, with extra fine vessels and light reflections that are not in the bands. No photograph and no patient data are used |
+| Picture under "View" | A real photograph of a normal retina, `photos/retina.jpg`, cropped. It is an ordinary colour picture without oxygen data, and the models never read it. Source: [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Fundus_photograph_of_normal_left_eye.jpg), Mikael Häggström, CC0 1.0 (no credit required), copied from scikit-image 0.25.2 |
+| Three bands and true oxygen | Simulated. `phantoms.py` takes the position of the vessels from the photograph and assigns the oxygen values, and `spectral.optics` turns them into three bands. No oxygen is measured from the photograph |
 | Oxygen maps, regions, charts and errors | Computed in the browser from the shipped FP32, INT8 and XGBoost weights |
 | CPU and GPU choice | Real. JavaScript on one CPU thread, or a WebGL 2 shader on the graphics hardware. The GPU is offered only if it agrees with the CPU to within 0.001. A software renderer is named as such |
 | Inference engines and test errors | Records in `../experiments`, measured by the full application on an Apple M4 CPU |
