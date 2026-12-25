@@ -63,8 +63,8 @@ def main():
     result=0
     for item in p['evaluations']:
         label=f"{item['engine']} v{item['model']['version']} on {item['dataset']['name']} v{item['dataset']['version']}"
-        if item['engine'] in engines.gpu and not engines.usable(item['engine']):
-            print('SKIPPED   ',label,'- GPU unavailable')
+        if not engines.usable(item['engine']):
+            print('SKIPPED   ',label,'- hardware unavailable')
             result=result or 2
             continue
         table=np.load(io.BytesIO(contents[item['dataset']['sha256']]),allow_pickle=False)

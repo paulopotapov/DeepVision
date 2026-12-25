@@ -11,7 +11,7 @@ from PIL import Image
 from engines import *
 from spectral import train
 from datasets import decode
-import datasets,provenance,research
+import acceleration,datasets,provenance,research
 
 app=FastAPI(title='BioVision Inference Lab')
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1','testserver'])
@@ -66,8 +66,23 @@ def ready():
         raise HTTPException(503,'Reference unavailable')
     return {'ready':True}
 
+def records():
+    for path in root.glob('*.json'):
+        yield json.loads(path.read_text())
+
+def state(k,release,history=None):
+    """Whether an engine may be used here: unavailable, experimental or validated. Returns (state, certificate)."""
+    if not available(k,release):
+        return 'unavailable',None
+    if k not in accelerated:
+        return 'validated',None
+    found=acceleration.certificate(k,active(k,release),active('torch',release),records() if history is None else history,provenance.conditions(provenance.capture(host())))
+    return 'validated' if found and found['equivalent'] else 'experimental',found
+
 @app.get('/api/status')
 def status():
+    release=registry.current()
+    states={k:state(k,release) for k in files}
     history=[]
     for path in sorted(root.glob('*.json'),key=lambda f:f.stat().st_mtime,reverse=True):
         r=json.loads(path.read_text())
@@ -78,12 +93,13 @@ def status():
             r['provenance']={k:v for k,v in r['provenance'].items() if k in ('release','models','outputs','datasets')}
         if 'study' in r:
             r['study']={k:v for k,v in r['study'].items() if k in ('train','external')}
+        # Shown from the full report
+        r.pop('acceleration',None)
         history.append(r)
-    release=registry.current()
     engines={}
     for k,f in files.items():
         v=release['members'].get(models[k],{})
-        engines[k]=dict(file=f,available=available(k,release),bytes=v.get('bytes'),version=v.get('version'),sha256=v.get('sha256'))
+        engines[k]=dict(file=f,available=states[k][0]!='unavailable',accelerated=k in accelerated,state=states[k][0],certificate=states[k][1],bytes=v.get('bytes'),version=v.get('version'),sha256=v.get('sha256'))
     return dict(hardware=hardware(),active=active_job,history=history,release=release['id'],models=engines)
 
 @app.get('/api/report/{key}')
@@ -254,6 +270,21 @@ def make_study(r,p,train,external):
     save(r)
     r['study']['results']=research.analyse(made,train,external,splits=splits)
 
+def make_acceleration(r,p,keys,release):
+    """Measure engines in isolated processes. One that fails is reported next to the others."""
+    keys=['torch']+[k for k in keys if k!='torch']
+    chosen={k:active(k,release) for k in keys}
+    add_refs(p,'models',*chosen.values())
+    add_refs(p,'datasets',dataset('test')[2])
+    save(r)
+    data=p['datasets'][0]
+    r['acceleration']=found=acceleration.run({k:(v['sha256'],chosen['torch']['sha256']) for k,v in chosen.items()},data['sha256'])
+    for row in found['engines']:
+        if 'metrics' in row:
+            p['evaluations'].append(dict(engine=row['engine'],model=registry.ref(chosen[row['engine']]),reference=registry.ref(chosen['torch']),dataset=data,batch=acceleration.protocol['cold_batch'],metrics=row['metrics']))
+    if not found['engines'][0]['equivalent']:
+        raise ValueError(f"The reference engine failed: {found['engines'][0]['error']}")
+
 def experiment(kind,keys,batch,source=None,reference=None,chosen=None):
     """Run one job and keep its record, whatever the outcome.
 
@@ -272,6 +303,8 @@ def experiment(kind,keys,batch,source=None,reference=None,chosen=None):
             p['release']=release['id']
             if kind=='benchmark':
                 measure(r,p,keys,batch,release)
+            elif kind=='acceleration':
+                make_acceleration(r,p,keys,release)
             elif kind=='conversion':
                 make_conversion(r,p,keys[0],source,reference,release)
             elif kind=='validation':
@@ -296,6 +329,15 @@ def bench(keys:list[str],batch:int=256):
     if not keys or len(keys)>len(files) or len(set(keys))!=len(keys) or any(k not in files or not available(k) for k in keys):
         raise HTTPException(422,'Unknown, duplicate or unavailable engine')
     return experiment('benchmark',keys,batch)
+
+@app.post('/api/acceleration')
+def accelerate(keys:list[str]|None=None):
+    """Measure engines, by default every one that this computer can run. A passed result validates an accelerated engine here."""
+    if keys is None:
+        keys=[k for k in files if available(k)]
+    if not keys or len(set(keys))!=len(keys) or any(k not in files or not available(k) for k in keys):
+        raise HTTPException(422,'Unknown, duplicate or unavailable engine')
+    return experiment('acceleration',keys,0)
 
 @app.post('/api/convert/{key}')
 def optimize(key:Literal['onnx','fused','int8'],source:Number|None=None):
@@ -370,6 +412,8 @@ async def upload(request):
 async def infer(request:Request,k:str,fmt:Literal['sample','csv','image']='sample'):
     if k not in files or not available(k):
         raise HTTPException(422,'Unavailable engine')
+    if (await run_in_threadpool(state,k,registry.current()))[0]!='validated':
+        raise HTTPException(422,'Experimental engine. Measure it on this computer before using it for analysis')
     return await run_in_threadpool(analyze,await upload(request),fmt,k)
 
 # Research

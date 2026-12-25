@@ -49,6 +49,18 @@ def import_data(a):
     v=datasets.register(a.name,made,a.kind,a.source,a.authorization,a.non_patient)
     print(f"{v['name']} v{v['version']}: {v['detail']['rows']} spectra from {v['detail']['samples']} samples, {'labeled' if v['detail']['labeled'] else 'no labels'}, SHA-256 {v['sha256']}")
 
+def show_acceleration(record):
+    found=record['acceleration']
+    print(f"{'engine':9}{'batch':>7}{'P50 ms':>10}{'P95 ms':>10}{'P99 ms':>10}{'total P50':>11}{'spectra/s':>12}{'max delta':>11}")
+    for row in found['engines']:
+        for b in row.get('batches',[]):
+            print(f"{row['engine']:9}{b['batch']:7}{b['p50']:10.4f}{b['p95']:10.4f}{b['p99']:10.4f}{b['total_p50']:11.4f}{b['spectra_s']:12}{b['max_delta']:11.3g}")
+        print(f"{row['engine']:9}{ {True:'equivalent',False:'FAILED: '+str(row['error']),None:'independent model'}[row['equivalent']]}")
+    for c in found['comparisons']:
+        print(f"{c['engine']} at batch {c['batch']}: {c['verdict']} than {c['reference']} ({c['ratio']:.2f}x)" if c['verdict']!='no clear difference' else f"{c['engine']} at batch {c['batch']}: no clear difference from {c['reference']}")
+    print('CPU engines used one thread. The record also holds ONNX times for more threads')
+    print('Measurement',record['id'])
+
 def pair(text):
     model,_,number=text.partition('=')
     if model not in registry.seeds or not number.isdigit():
@@ -88,6 +100,8 @@ def main():
     c=commands.add_parser('study',help='train on each source and compare the models')
     c.add_argument('--train',nargs='+',required=True,metavar='NAME')
     c.add_argument('--external',nargs='*',default=[],metavar='NAME')
+    c=commands.add_parser('accelerate',help='measure engines in isolated processes and validate accelerated ones')
+    c.add_argument('engines',nargs='*',help='default: every engine that this computer can run')
     a=parser.parse_args()
     if a.command=='list':
         show()
@@ -109,6 +123,8 @@ def main():
         return not result['complete']
     elif a.command=='import':
         import_data(a)
+    elif a.command=='accelerate':
+        show_acceleration(finish(server.accelerate(a.engines or None)))
     elif a.command=='study':
         record=finish(server.study(server.Study(train=[dict(name=n) for n in a.train],external=[dict(name=n) for n in a.external])))
         for f in record['study']['results']['findings']:

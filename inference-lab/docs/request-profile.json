@@ -1,0 +1,42 @@
+{
+ "hardware": {
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "os": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "ram_GiB": 15.71,
+  "python": "3.12.3",
+  "torch": "2.7.1+cu126",
+  "ort": "1.22.0",
+  "cuda": "12.6",
+  "mps": false,
+  "providers": [
+   "AzureExecutionProvider",
+   "CPUExecutionProvider"
+  ],
+  "gpu": null
+ },
+ "source": "synthetic 512 x 512 PNG",
+ "repetitions": 9,
+ "engines": {
+  "torch": {
+   "preprocessing": 7.314425000004121,
+   "inference": 17.616682000038963,
+   "training_range": 160.58491199999025,
+   "json": 289.2650759999924,
+   "request": 502.6890249999951
+  },
+  "onnx": {
+   "preprocessing": 8.838492999984737,
+   "inference": 17.84572200006096,
+   "training_range": 181.5296339999577,
+   "json": 329.56765000005817,
+   "request": 559.374913000056
+  },
+  "fused": {
+   "preprocessing": 8.09565500003373,
+   "inference": 14.135287000044627,
+   "training_range": 188.96123399997578,
+   "json": 257.55676200003563,
+   "request": 498.3967969999412
+  }
+ }
+}

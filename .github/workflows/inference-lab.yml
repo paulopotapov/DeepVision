@@ -37,6 +37,8 @@ jobs:
         run: python3 tests/live_registry.py http://127.0.0.1:18741 "$RUNNER_TEMP/export.zip" | tee "$RUNNER_TEMP/registry.md"
       - name: Import spectra, run a study and export it
         run: python3 tests/live_research.py http://127.0.0.1:18741 "$RUNNER_TEMP/study.zip" | tee "$RUNNER_TEMP/study.md"
+      - name: Measure every engine in isolated processes
+        run: docker compose exec -T lab python manage.py accelerate | tee "$RUNNER_TEMP/acceleration.md"
       - name: Restart and check the history
         run: |
           docker compose down
@@ -71,6 +73,10 @@ jobs:
             echo '```'
             echo '## Synthetic benchmark'
             cat "$RUNNER_TEMP/benchmark.md" || echo 'Not run'
+            echo '## Isolated measurement of every engine, synthetic spectra'
+            echo '```'
+            cat "$RUNNER_TEMP/acceleration.md" || echo 'Not run'
+            echo '```'
             echo '## Registry'
             echo '```'
             cat "$RUNNER_TEMP/registry.md" "$RUNNER_TEMP/training.md" || echo 'Not run'
@@ -91,6 +97,7 @@ jobs:
             ${{ runner.temp }}/tests.log
             ${{ runner.temp }}/benchmark.json
             ${{ runner.temp }}/benchmark.md
+            ${{ runner.temp }}/acceleration.md
             ${{ runner.temp }}/registry.md
             ${{ runner.temp }}/training.md
             ${{ runner.temp }}/training.zip
