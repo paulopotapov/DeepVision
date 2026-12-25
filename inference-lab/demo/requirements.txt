@@ -1,0 +1,5 @@
+numpy==2.5.5
+onnx==1.24.0
+pillow==13.0.0
+scipy==1.18.1
+xgboost==3.5.0
