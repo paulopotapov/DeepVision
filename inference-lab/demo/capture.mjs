@@ -48,5 +48,5 @@ try{
   socket.close();
 }finally{
   child.kill();await new Promise(r=>child.exitCode!==null||child.signalCode?r():child.once('exit',r));
-  rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+  try{rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200})}catch{console.log('Left behind:',profile)}      // Chrome can still be writing
 }

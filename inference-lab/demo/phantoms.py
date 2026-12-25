@@ -90,33 +90,62 @@ def make(name):
     return bands,truth,photo(r,v,cover,np.asarray(lesion),tissue,c)
 
 def photo(r,v,cover,lesion,tissue,c):
+    """The same vessels and lesion as a wet tissue surface under a surgical light. Display only."""
+    Z=1.5                                   # the picture is finer than the maps
+    up=lambda m:zoom(m,Z,order=1)
+    v=up(blur(v,.6))*Z
     h,w=v.shape
-    n=lambda s:field(r,s,(h,w))
+    lesion=up(lesion) if lesion.ndim else np.zeros((h,w))
+    n=lambda s:field(r,s*Z,(h,w))
     lin=lambda *rgb:(np.array(rgb)/255)**2.2
-    mottled=(.5+.22*n(60)+.14*n(16)+.07*n(5)).clip(0,1)[...,None]
-    skin=lin(222,166,138)*(1-mottled)+lin(196,122,100)*mottled
-    skin=skin*np.exp(-(np.asarray(lesion)*.75)[...,None]*np.array([.75,1.35,.85]))
-    # Fine capillaries: ridges of a noise field
-    fine=np.exp(-(n(7)/.1)**2)*(.5+.5*np.tanh(n(30)))
-    red=np.array([.55,2.7,2.5]) if c['vein']<.6 else np.array([.28,2.9,2.9])
-    halo=blur(v,9)/6
-    absorb=(.16*fine+.16*halo+.95*cover*(.55+.45*np.clip(v/9,0,1)))[...,None]
-    color=skin*np.exp(-absorb*red)
-    color=np.stack([blur(color[...,i],s) for i,s in enumerate((1.5,.8,.7))],-1)
-    # Wet surface: relief, soft shading and highlights
-    relief=blur(v,3)*.55+1.9*n(45)+.5*n(11)+.17*n(3)+.07*n(1.3)
-    gy,gx=np.gradient(relief)
-    norm=np.sqrt(gx*gx+gy*gy+1)
-    light=np.array([.38,-.5,.78]);light/=np.linalg.norm(light)
-    shade=(-gx*light[0]-gy*light[1]+light[2])/norm
-    color*=(.42+.78*shade.clip(0))[...,None]
-    half=light+[0,0,1];half/=np.linalg.norm(half)
+    mix=lambda a,b,t:a*(1-t[...,None])+b*t[...,None]
+    step=lambda x:1/(1+np.exp(-x))
+    # Tissue: pale and yellow where it is thick, pink where small vessels fill it
+    blush=(.45+.2*n(55)+.13*n(18)+.09*n(6)+.05*n(2.2)).clip(0,1)
+    color=mix(lin(234,184,162),lin(208,120,106),blush)
+    color=mix(color,lin(238,204,166),(.28*step(3*n(38)-2.6)))
+    color=mix(color,lin(120,62,74),.78*lesion)
+    # Blood absorbs green and blue. Thick vessels are dark, thin ones are bright red
+    dark=np.array([.62,1.75,1.55]) if c['vein']<.6 else np.array([.34,1.9,1.75])
+    sink=step(2.2*n(48)-.9)                 # parts of the vessels run under the surface
+    thick=v/7
+    path=thick*(1-sink)+blur(thick,3.2*Z)*sink*.8
+    web=np.zeros((h,w))
+    for s,a,k in ((9,.085,.10),(5,.10,.09),(3,.12,.09)):       # small vessels between the drawn ones
+        web+=k*blur(np.exp(-(n(s)/a)**2),.5*Z)*step(3*n(26)-.4)
+    web*=np.exp(-2.5*thick)
+    halo=blur(thick,9*Z)*.35+blur(thick,3*Z)*.12
+    absorb=1.55*(1-np.exp(-1.25*path))*1.35+web+halo
+    color=color*np.exp(-absorb[...,None]*dark)
+    # A thin wall scatters some light back along the vessel edge
+    wall=np.exp(-((v-1.6*Z)/(1.1*Z))**2)*(thick.max()>0)*(1-sink)*(blur(v,3*Z)>1.4*Z)
+    color+=(.05*wall)[...,None]*lin(255,190,170)
+    # Light spreads inside tissue, red the farthest
+    color=np.stack([.62*blur(color[...,i],.7)+.38*blur(color[...,i],s*Z) for i,s in enumerate((5,2.4,1.8))],-1)
+    # Surface: folds, raised vessels and a moist film
+    height=(blur(v,1.6*Z)*.62*(1-.6*sink)+9*n(95)+2.4*n(30)+.42*n(9)+.13*n(3.5)+.05*n(1.4))
+    gy,gx=np.gradient(height)
+    normal=np.stack([-gx,-gy,np.full_like(gx,1.)],-1)
+    normal/=np.linalg.norm(normal,axis=-1,keepdims=True)
+    unit=lambda *a:np.array(a)/np.linalg.norm(a)
+    key,fill=unit(-.45,-.62,.72),unit(.75,.35,.8)
+    diffuse=.80*(normal@key).clip(0)+.26*(normal@fill).clip(0)+.16
+    hollow=np.exp(-.035*(blur(height,22*Z)-height).clip(0))
+    color*=(diffuse*hollow)[...,None]
+    film=(.55+.45*np.tanh(n(20)))*(.7+.3*np.tanh(2*n(4)))
+    gloss=0
+    for light,power,gain in ((key,220,.95),(key,30,.10),(unit(-.1,-.75,.75),420,.8),(fill,160,.22)):
+        gloss=gloss+gain*(normal@unit(*(light+[0,0,1]))).clip(0)**power
+    gloss=gloss*film.clip(0)
+    gloss=.75*gloss+.25*blur(gloss,2.2*Z)+.10*blur(gloss,9*Z)
+    color+=gloss[...,None]*np.array([1,.985,.96])
+    # Camera: falloff, shallow focus, sensor noise and a soft shoulder
     yy,xx=np.mgrid[-1:1:h*1j,-1:1:w*1j]
-    gloss=((-gx*half[0]-gy*half[1]+half[2])/norm).clip(0)
-    wet=np.exp(-((xx-.95)**2/.10+(yy+.1)**2/.7))+np.exp(-((xx+.1)**2/.9+(yy+1.02)**2/.035))+.10
-    grain=(n(1.1)>.9)*1.
-    spec=wet*(.5*gloss**60+2.6*blur(gloss**160*grain,.7))
-    color+=.55*spec[...,None]*np.array([1,.97,.94])
-    color*=(1-.20*(xx**2+yy**2)/2)[...,None]
-    color=blur(color,(.5,.5,0))+r.normal(0,.0035,(h,w,1))
+    d=np.hypot(xx-.05,(yy+.05)*.9)
+    color*=(1.12-.42*d**2.2)[...,None].clip(.3)
+    far=((d-.75)/.6).clip(0,1)[...,None]
+    color=color*(1-far)+blur(color,(1.7*Z,1.7*Z,0))*far
+    color+=r.normal(0,1,(h,w,3))*(.0035+.010*np.sqrt(color.clip(0)))*.55
+    color=blur(color.clip(0),(.45,.45,0))*1.22
+    color=np.where(color>.72,.72+.28*(1-np.exp(-(color-.72)/.28)),color)
     return np.rint(255*color.clip(0,1)**(1/2.2)).astype('uint8')

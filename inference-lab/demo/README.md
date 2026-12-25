@@ -8,11 +8,11 @@
 
 | Part | Origin |
 | --- | --- |
-| Tissue pictures and phantoms | Simulated. `phantoms.py` draws maps of vessels and oxygen, `spectral.optics` turns them into three bands, and a separate drawing step makes the tissue-like view. No photograph and no patient data are used |
+| Tissue pictures and phantoms | Simulated. `phantoms.py` draws maps of vessels and oxygen, `spectral.optics` turns them into three bands, and a separate drawing step makes the tissue-like view, with extra fine vessels and light reflections that are not in the bands. No photograph and no patient data are used |
 | Oxygen maps, regions, charts and errors | Computed in the browser from the shipped FP32, INT8 and XGBoost weights |
 | CPU and GPU choice | Real. JavaScript on one CPU thread, or a WebGL 2 shader on the graphics hardware. The GPU is offered only if it agrees with the CPU to within 0.001. A software renderer is named as such |
 | Inference engines and test errors | Records in `../experiments`, measured by the full application on an Apple M4 CPU |
-| NVIDIA CUDA and TensorRT | Not tested. The page says so and does not let anyone choose them |
+| NVIDIA Tesla T4 table | Record of 2026-12-24 in `t4.json`: the shipped models, measured by a notebook on Kaggle with its own code. The build checks the model hashes. It does not validate the NVIDIA engines of the application, and the page does not let anyone choose CUDA |
 
 The phantoms come from the same simulator as the training data, so the errors shown are optimistic. See [BIL-004](../docs/BIL-004.md).
 

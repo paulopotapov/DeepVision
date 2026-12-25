@@ -65,6 +65,12 @@ def main():
     device=here/'device.json'
     data=dict(width=phantoms.W,height=phantoms.H,phantoms=[],models=models(),records=records(),
               device=json.loads(device.read_text()) if device.exists() else None)
+    data['t4']=json.loads((here/'t4.json').read_text())
+    for file,digest in data['t4']['artifacts'].items():
+        assert hashlib.sha256((lab/'models'/file).read_bytes()).hexdigest()==digest,f'{file} is not the file measured on the T4'
+    logo=Image.open(lab/'frontend/deepvision.png')
+    logo=logo.crop(logo.getbbox());logo.thumbnail((372,372),Image.LANCZOS)
+    data['logo']=picture(np.asarray(logo),'PNG',optimize=True)
     shipped=dict(torch='base.pt',onnx='base.onnx',fused='optimized.onnx',int8='static.onnx',tree='tree.ubj')
     data['files']={k:hashlib.sha256((lab/'models'/v).read_bytes()).hexdigest() for k,v in shipped.items()}
     # A record describes a shipped file only if the hashes agree
